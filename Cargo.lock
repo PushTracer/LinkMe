@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "linkme-attended"
-version = "2.0.0-alpha.11"
+version = "2.0.0-alpha.12"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "linkme-local"
-version = "2.0.0-alpha.2"
+version = "2.0.0-alpha.12"
 dependencies = [
  "anyhow",
  "blake3",

@@ -1,4 +1,5 @@
 //! Local, two-instance interaction surface. Distinct from rehearsal mode.
+mod highlight;
 use super::{
     action, frame, label, title, Actor, Color, Event, State, Text, Vec2, GRAY, GREEN, INK, MINT,
     RED,
@@ -16,6 +17,7 @@ pub(super) struct PairPanel {
     show_ticket: bool,
     texture: Option<egui::TextureHandle>,
     last_frame: u64,
+    highlight: highlight::Highlight,
 }
 impl PairPanel {
     pub(super) fn busy(&self) -> bool {
@@ -36,6 +38,7 @@ impl PairPanel {
         self.typed.clear();
         self.invalid = start.is_err();
         self.pair = start.ok();
+        self.highlight = highlight::Highlight::default();
         self.copied = false;
         self.show_ticket = false;
         self.texture = None;
@@ -69,8 +72,8 @@ impl PairPanel {
             ui.label(
                 Text::new(label(
                     en,
-                    "无法创建或解析本机邀请，请复制完整的新邀请再试。",
-                    "Could not start. Copy a new, complete local invitation.",
+                    "请用相同版本的两个窗口，复制完整的新邀请再试。",
+                    "Use the same version in both windows and copy a new local invitation.",
                 ))
                 .color(RED),
             );
@@ -200,36 +203,27 @@ impl PairPanel {
             return;
         };
         let side = ui.available_width().min(300.);
-        let response = ui.add(
-            egui::Image::new((texture.id(), Vec2::splat(side)))
-                .rounding(10.)
-                .sense(if viewer {
-                    egui::Sense::click()
-                } else {
-                    egui::Sense::hover()
-                }),
+        // A justified desktop column can allocate a wider response than the
+        // painted image. Use the same exact square for paint, hit test and ink.
+        let (id, slot) = ui.allocate_space(Vec2::splat(side));
+        let square = egui::Rect::from_min_size(slot.min, Vec2::splat(side));
+        let response = ui.interact(
+            square,
+            id,
+            if viewer {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
         );
-        if viewer && response.clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let xy = (pos - response.rect.min) / side * 64.;
-                if let Some(p) = &self.pair {
-                    p.mark(xy.x.clamp(0., 63.) as u8, xy.y.clamp(0., 63.) as u8);
-                }
-            }
-        }
-        if let Some((x, y)) = v.mark {
-            let position =
-                response.rect.min + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * side / 64.;
-            let paint = ui.painter_at(response.rect);
-            paint.circle_stroke(position, 10., egui::Stroke::new(6.0_f32, INK));
-            paint.circle_stroke(position, 10., egui::Stroke::new(3.0_f32, MINT));
+        egui::Image::new((texture.id(), Vec2::splat(side)))
+            .rounding(10.)
+            .paint_at(ui, square);
+        if let Some(pair) = &self.pair {
+            self.highlight.image(ui, &response, v, pair);
         }
         let suffix = if viewer {
-            label(
-                en,
-                "帧已校验 · 点击图上任意位置标记",
-                "verified · Click to mark",
-            )
+            label(en, "帧已校验 · 仅限本次展示", "verified · This share only")
         } else {
             label(en, "帧已发送 · 仅传合成数据", "sent · Synthetic data only")
         };
@@ -284,7 +278,7 @@ impl PairPanel {
                 State::Sharing=>{
                     if host {
                         if ui.input(|i|i.key_pressed(egui::Key::Escape))||action(ui,label(en,"停止展示   Esc","Stop sharing   Esc"),true){pair.send(Event::Pause);}
-                    }else{ui.label(label(en,"点击图上任意位置，标记仅出现 1.6 秒。","Click the image to mark a point for 1.6 seconds."));}
+                    }else{self.highlight.controls(ui,v,en);}
                 }
                 _=>{ui.label(label(en,"本次邀请已关闭，请重新创建。","This invitation has closed. Create a new one."));}
             }
@@ -295,6 +289,11 @@ impl PairPanel {
             self.landing(ui, en);
             return;
         };
+        self.highlight.sync(
+            &v,
+            std::time::Instant::now(),
+            ui.input(|i| i.key_pressed(egui::Key::Escape)),
+        );
         let who = if v.actor == Actor::Host {
             label(en, "分享者", "Sharer")
         } else {

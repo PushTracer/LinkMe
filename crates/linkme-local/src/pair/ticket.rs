@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::time::timeout;
 
-const PREFIX: &str = "LINKME-LOCAL-2.";
+const PREFIX: &str = "LINKME-LOCAL-3.";
 pub(super) const TIMEOUT: Duration = Duration::from_secs(6);
 const LIMIT: usize = 1800;
 
@@ -99,7 +99,7 @@ impl Ticket {
         );
         let mut value = [0; 32];
         connection
-            .export_keying_material(&mut value, b"EXPORTER-LinkMe-local-v2", b"attended")
+            .export_keying_material(&mut value, b"EXPORTER-LinkMe-local-v3", b"attended")
             .map_err(|_| anyhow::anyhow!("TLS channel binding unavailable"))?;
         let proof = blake3::keyed_hash(&self.secret, &value);
         let digits = u32::from_be_bytes(value[..4].try_into()?) % 100_000_000;
@@ -172,7 +172,7 @@ mod tests {
     fn reject_invalid_input_without_opening_a_connection() {
         for bad in [
             "",
-            "LINKME-LOCAL-2.",
+            "LINKME-LOCAL-3.",
             "invalid",
             "http://example.invalid",
             &"x".repeat(2200),
@@ -181,6 +181,14 @@ mod tests {
         }
         let invalid = format!("{PREFIX}{}", BASE64URL_NOPAD.encode(&[0; 134]));
         assert!(Ticket::parse(&invalid).is_err());
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn old_invite_is_rejected_before_connection() {
+        let (_socket, host) = Ticket::issue().unwrap();
+        let current = host.export();
+        assert!(Ticket::parse(&current).is_ok());
+        let old = current.replacen(PREFIX, "LINKME-LOCAL-2.", 1);
+        assert!(Ticket::parse(&old).is_err());
     }
     #[tokio::test(flavor = "current_thread")]
     async fn altered_capability_cannot_authenticate() {

@@ -1,7 +1,9 @@
 //! Two *independent* desktop instances, limited to the same computer. The
 //! only stream carries consent events, validated synthetic frames and marks.
 //! Nothing here can control, capture, enumerate or write to another device.
+mod region;
 mod session;
+pub use region::Region;
 mod ticket;
 use super::BLOCK;
 use anyhow::{Context, Result};
@@ -13,6 +15,13 @@ use std::{
 use ticket::{Channel, Ticket};
 use tokio::sync::{mpsc, watch};
 
+/// Opaque local binding for a visible sample. Not serialized or transferable.
+#[derive(Clone)]
+pub struct SampleId {
+    scope: Arc<()>,
+    epoch: u64,
+}
+
 #[derive(Clone)]
 pub struct View {
     pub actor: Actor,
@@ -23,6 +32,8 @@ pub struct View {
     pub frames: u64,
     pub picture: Option<Arc<[u8; BLOCK]>>,
     pub mark: Option<(u8, u8)>,
+    pub outline: Option<Region>,
+    scope: Arc<()>,
     epoch: u64,
 }
 impl View {
@@ -36,8 +47,24 @@ impl View {
             frames: 0,
             picture: None,
             mark: None,
+            outline: None,
+            scope: Arc::new(()),
             epoch: 0,
         }
+    }
+    pub fn sample_id(&self) -> Option<SampleId> {
+        (self.state == State::Sharing && self.picture.is_some() && self.epoch > 0).then(|| {
+            SampleId {
+                scope: self.scope.clone(),
+                epoch: self.epoch,
+            }
+        })
+    }
+    pub fn showing(&self, sample: &SampleId) -> bool {
+        self.state == State::Sharing
+            && self.picture.is_some()
+            && self.epoch == sample.epoch
+            && Arc::ptr_eq(&self.scope, &sample.scope)
     }
     fn close(&mut self, state: State) {
         self.invitation = None;
@@ -45,12 +72,14 @@ impl View {
         self.remaining = Duration::ZERO;
         self.picture = None;
         self.mark = None;
+        self.outline = None;
         self.state = state;
     }
 }
 enum Input {
     Action(Event),
     Mark(u64, u8, u8),
+    Outline(u64, Region),
 }
 enum Start {
     Host,
@@ -129,13 +158,23 @@ impl Pair {
         v.state.apply(v.actor, e).is_ok() && self.input.try_send(Input::Action(e)).is_ok()
     }
     pub fn mark(&self, x: u8, y: u8) -> bool {
+        self.view()
+            .sample_id()
+            .is_some_and(|sample| self.mark_on(&sample, x, y))
+    }
+    pub fn mark_on(&self, sample: &SampleId, x: u8, y: u8) -> bool {
         let v = self.view();
         v.actor == Actor::Viewer
-            && v.picture.is_some()
-            && v.state == State::Sharing
+            && v.showing(sample)
             && x < 64
             && y < 64
             && self.input.try_send(Input::Mark(v.epoch, x, y)).is_ok()
+    }
+    pub fn highlight(&self, sample: &SampleId, area: Region) -> bool {
+        let v = self.view();
+        v.actor == Actor::Viewer
+            && v.showing(sample)
+            && self.input.try_send(Input::Outline(v.epoch, area)).is_ok()
     }
     pub fn revoke(&self) {
         self.stop.send_replace(true);
@@ -281,16 +320,36 @@ pub fn check_pair() -> Result<u64> {
         "mark check failed"
     );
     until(&a, |v| v.mark == Some((5, 17)))?;
+    let sample = first.sample_id().context("missing sample")?;
+    let area = Region::between([820, 760], [180, 240]).context("missing region")?;
+    let host_sample = a.view().sample_id().context("host has no image")?;
+    anyhow::ensure!(
+        !a.highlight(&host_sample, area)
+            && !b.highlight(&host_sample, area)
+            && b.highlight(&sample, area),
+        "outline scope failed"
+    );
+    for pair in [&a, &b] {
+        until(pair, |v| v.outline == Some(area) && v.mark.is_none())?;
+    }
     anyhow::ensure!(a.send(Event::Pause), "pause failed");
     let pause = until(&b, |v| v.state == State::Connected)?;
     anyhow::ensure!(
-        pause.picture.is_none() && pause.mark.is_none() && !b.mark(0, 0),
+        pause.picture.is_none()
+            && pause.mark.is_none()
+            && pause.outline.is_none()
+            && !b.mark(0, 0)
+            && !b.highlight(&sample, area),
         "stale media after pause"
     );
     anyhow::ensure!(a.send(Event::Start), "resume failed");
     let resumed = until(&b, |v| v.frames > pause.frames && v.picture.is_some())?;
     anyhow::ensure!(
-        resumed.epoch > pause.epoch && resumed.mark.is_none(),
+        resumed.epoch > pause.epoch
+            && resumed.mark.is_none()
+            && resumed.outline.is_none()
+            && !b.highlight(&sample, area)
+            && !b.mark_on(&sample, 12, 15),
         "stale stream or mark retained"
     );
     b.revoke();
@@ -298,6 +357,7 @@ pub fn check_pair() -> Result<u64> {
         let terminal = until(pair, |v| v.state.closed())?;
         anyhow::ensure!(
             terminal.picture.is_none()
+                && terminal.outline.is_none()
                 && terminal.invitation.is_none()
                 && terminal.digits.is_none(),
             "stale media after revoke"
@@ -367,9 +427,13 @@ mod tests {
             until(&viewer, |v| v.state == State::CheckBoth).unwrap();
             assert!(viewer.send(Event::VerifyViewer));
             until(&viewer, |v| v.frames >= 3 && v.picture.is_some()).unwrap();
-            assert!(viewer.mark(21, 33));
+            let id = viewer.view().sample_id().unwrap();
+            let area = Region::between([770, 330], [170, 720]).unwrap();
+            assert!(viewer.highlight(&id, area));
             let terminal = until(&viewer, |v| v.state.closed()).unwrap();
-            assert!(terminal.picture.is_none() && terminal.mark.is_none());
+            assert!(
+                terminal.picture.is_none() && terminal.mark.is_none() && terminal.outline.is_none()
+            );
             return;
         }
         let host = Pair::host().unwrap();
@@ -398,7 +462,10 @@ mod tests {
         assert!(host.send(Event::VerifyHost));
         until(&host, |v| v.state == State::Connected).unwrap();
         assert!(host.send(Event::Start));
-        until(&host, |v| v.mark == Some((21, 33))).unwrap();
+        until(&host, |v| {
+            v.outline == Region::between([170, 330], [770, 720])
+        })
+        .unwrap();
         let revoke_time = Instant::now();
         host.revoke();
         assert!(child.wait().unwrap().success());

@@ -1,6 +1,6 @@
 //! Fixed protocol: eight consent events, one heartbeat, one 64×64 synthetic
-//! raster and a 6-bit coordinate pair. No generic payloads or input events.
-use super::{Actor, Event, Input, State, View, BLOCK};
+//! raster, a point or a bounded outline. No generic payloads or input events.
+use super::{Actor, Event, Input, Region, State, View, BLOCK};
 use crate::synthetic;
 use anyhow::{bail, ensure, Result};
 use linkme_session::{continuity::Continuity, Capability, Session};
@@ -17,6 +17,7 @@ use tokio::{
 const HEARTBEAT: u8 = 0x31;
 const FRAME: u8 = 0x32;
 const MARK: u8 = 0x33;
+const OUTLINE: u8 = 0x34;
 const IO_LIMIT: Duration = Duration::from_secs(2);
 const PEER_LEASE: Duration = Duration::from_secs(3);
 const ACTIONS: [Event; 8] = [
@@ -35,7 +36,7 @@ pub(super) struct Live<'a> {
     clock: Continuity,
     view: &'a watch::Sender<View>,
     code: &'a str,
-    mark_at: Option<Instant>,
+    mark_at: Option<(Instant, Duration)>,
     frames: u64,
     epoch: u64,
 }
@@ -90,6 +91,7 @@ impl<'a> Live<'a> {
             .then(|| self.code.to_owned());
             if state != State::Sharing {
                 v.mark = None;
+                v.outline = None;
                 v.picture = None;
             }
         });
@@ -108,12 +110,42 @@ impl<'a> Live<'a> {
         self.publish();
         true
     }
+    fn can_annotate(&mut self, epoch: u64) -> bool {
+        self.epoch == epoch
+            && self.view.borrow().picture.is_some()
+            && self.gate.authorize(1, Capability::MarkSample, self.now())
+    }
     fn mark(&mut self, epoch: u64, x: u8, y: u8) {
-        if self.epoch != epoch || !self.gate.authorize(1, Capability::MarkSample, self.now()) {
+        if x >= 64 || y >= 64 || !self.can_annotate(epoch) {
             return;
         }
-        self.mark_at = Some(Instant::now());
-        self.view.send_modify(|v| v.mark = Some((x, y)));
+        self.mark_at = Some((Instant::now(), Duration::from_millis(1600)));
+        self.view.send_modify(|v| {
+            v.outline = None;
+            v.mark = Some((x, y));
+        });
+    }
+    fn outline(&mut self, epoch: u64, area: Region) {
+        if !self.can_annotate(epoch) {
+            return;
+        }
+        self.mark_at = Some((Instant::now(), Duration::from_secs(4)));
+        self.view.send_modify(|v| {
+            v.mark = None;
+            v.outline = Some(area);
+        });
+    }
+    fn expire_mark(&mut self, now: Instant) {
+        if self
+            .mark_at
+            .is_some_and(|(at, ttl)| now < at || now.duration_since(at) >= ttl)
+        {
+            self.mark_at = None;
+            self.view.send_modify(|v| {
+                v.mark = None;
+                v.outline = None;
+            });
+        }
     }
     fn next_picture(&self) -> [u8; BLOCK] {
         synthetic((self.frames % 32) as usize)
@@ -141,11 +173,7 @@ impl<'a> Live<'a> {
                 }
             }
             Input::Mark(epoch, x, y)
-                if self.epoch == epoch
-                    && self.actor == Actor::Viewer
-                    && x < 64
-                    && y < 64
-                    && self.gate.authorize(1, Capability::MarkSample, self.now()) =>
+                if self.actor == Actor::Viewer && x < 64 && y < 64 && self.can_annotate(epoch) =>
             {
                 let mut msg = [0; 11];
                 msg[0] = MARK;
@@ -154,6 +182,16 @@ impl<'a> Live<'a> {
                 msg[10] = y;
                 timeout(IO_LIMIT, send.write_all(&msg)).await??;
                 self.mark(epoch, x, y);
+            }
+            Input::Outline(epoch, area)
+                if self.actor == Actor::Viewer && self.can_annotate(epoch) =>
+            {
+                let mut msg = [0; 17];
+                msg[0] = OUTLINE;
+                msg[1..9].copy_from_slice(&epoch.to_be_bytes());
+                msg[9..].copy_from_slice(&area.encode());
+                timeout(IO_LIMIT, send.write_all(&msg)).await??;
+                self.outline(epoch, area);
             }
             _ => {}
         }
@@ -188,6 +226,15 @@ impl<'a> Live<'a> {
                 timeout(IO_LIMIT, recv.read_exact(&mut mark)).await??;
                 ensure!(mark[8] < 64 && mark[9] < 64, "invalid mark");
                 self.mark(u64::from_be_bytes(mark[..8].try_into()?), mark[8], mark[9]);
+            }
+            OUTLINE => {
+                ensure!(peer == Actor::Viewer, "outline direction rejected");
+                let mut wire = [0; 16];
+                timeout(IO_LIMIT, recv.read_exact(&mut wire)).await??;
+                let Some(area) = Region::decode(wire[8..].try_into()?) else {
+                    bail!("invalid outline");
+                };
+                self.outline(u64::from_be_bytes(wire[..8].try_into()?), area);
             }
             action => {
                 let Some(e) = ACTIONS.get(action as usize) else {
@@ -225,9 +272,7 @@ impl<'a> Live<'a> {
                 biased;
                 item=input.recv()=>match item{Some(value)=>self.local(value,send).await?,None=>return Ok(State::Ended)},
                 _=tick.tick()=>{
-                    if self.mark_at.is_some_and(|at|at.elapsed()>=Duration::from_millis(1600)){
-                        self.mark_at=None;self.view.send_modify(|v|v.mark=None);
-                    }
+                    self.expire_mark(Instant::now());
                     if self.actor==Actor::Host && self.gate.authorize(1,Capability::ViewSample,self.now()){
                         let bytes=self.next_picture();
                         let mut msg=[0;BLOCK+9];msg[0]=FRAME;msg[1..9].copy_from_slice(&self.frames.to_be_bytes());msg[9..].copy_from_slice(&bytes);
@@ -263,15 +308,57 @@ mod tests {
         ] {
             assert!(live.transition(a, e));
         }
+        live.picture(live.next_picture()).unwrap();
         live.mark(1, 2, 3);
         assert_eq!(rx.borrow().mark, Some((2, 3)));
         assert!(live.transition(Actor::Host, Event::Pause));
         live.mark(1, 4, 5);
         assert!(rx.borrow().mark.is_none());
         assert!(live.transition(Actor::Host, Event::Start));
+        live.picture(live.next_picture()).unwrap();
         live.mark(1, 6, 7);
         assert!(rx.borrow().mark.is_none());
         live.mark(2, 8, 9);
         assert_eq!(rx.borrow().mark, Some((8, 9)));
+    }
+
+    #[test]
+    fn outline_needs_current_picture_and_expires_without_refresh() {
+        let (tx, rx) = watch::channel(View::blank(Actor::Host));
+        let mut live = Live::new(Actor::Host, &tx, "fixture", Continuity::default()).unwrap();
+        let area = Region::between([0, 130], [820, 970]).unwrap();
+        for (actor, event) in [
+            (Actor::Host, Event::Accept),
+            (Actor::Host, Event::VerifyHost),
+            (Actor::Viewer, Event::VerifyViewer),
+            (Actor::Host, Event::Start),
+        ] {
+            assert!(live.transition(actor, event));
+            live.outline(live.epoch, area);
+            assert!(rx.borrow().outline.is_none());
+        }
+        live.picture(live.next_picture()).unwrap();
+        live.outline(1, area);
+        let start = live.mark_at.unwrap().0;
+        live.picture(live.next_picture()).unwrap();
+        live.expire_mark(start + Duration::from_millis(3999));
+        assert_eq!(rx.borrow().outline, Some(area));
+        live.expire_mark(start + Duration::from_secs(4));
+        assert!(rx.borrow().outline.is_none());
+        live.outline(1, area);
+        live.mark(1, 23, 41);
+        assert!(rx.borrow().outline.is_none());
+        live.outline(1, area);
+        assert!(rx.borrow().mark.is_none());
+        assert!(live.transition(Actor::Host, Event::Pause));
+        assert!(rx.borrow().outline.is_none());
+        assert!(live.transition(Actor::Host, Event::Start));
+        live.picture(live.next_picture()).unwrap();
+        live.outline(1, area);
+        assert!(rx.borrow().outline.is_none());
+        live.outline(2, area);
+        assert_eq!(rx.borrow().outline, Some(area));
+        assert!(live.transition(Actor::Host, Event::End));
+        assert!(rx.borrow().outline.is_none());
     }
 }

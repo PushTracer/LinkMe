@@ -187,6 +187,29 @@ public final class SessionChecks {
     private void phase(ChartMark m, ChartMark.Phase p) {
         if (m.phase != p) throw new AssertionError("Expected " + p + ", got " + m.phase);
     }
+    private void sharedRegions(Gate.Snapshot live) {
+        try {
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(
+                java.nio.file.Paths.get("test-v2", "region-vectors.txt"));
+            if (lines.size() != 16) throw new AssertionError("Wrong region fixture count");
+            for (String line : lines) {
+                int[] p = java.util.Arrays.stream(line.split(" ")).mapToInt(Integer::parseInt).toArray();
+                ChartMark selection = ChartMark.EMPTY.toggle(live, live, 2203)
+                    .tap(live, live, 2204, p[0], p[1]).tap(live, live, 2205, p[2], p[3]);
+                if (p.length == 4) {
+                    phase(selection, ChartMark.Phase.TOO_SMALL);
+                } else {
+                    phase(selection, ChartMark.Phase.OUTLINE);
+                    if (p.length != 8 || selection.x != p[4] || selection.y != p[5]
+                        || selection.right != p[6] || selection.bottom != p[7])
+                        throw new AssertionError("Android outline mismatch");
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError("Cannot read shared region fixtures");
+        }
+        System.out.println("ANDROID_REGION_VECTORS_OK");
+    }
     private void marks() {
         ChartMark none = ChartMark.EMPTY;
         try (Gate g = new Gate()) {
@@ -202,6 +225,7 @@ public final class SessionChecks {
             if (!g.previewHidden(ready, 2201).canConfirm) throw new AssertionError("Cannot scroll to confirm");
             Gate.Snapshot live = g.confirm(ready, 2202);
             if (!live.viewerVisible()) throw new AssertionError("No chart");
+            sharedRegions(live);
             ChartMark point = none.tap(live, live, 2250, 500, 240);
             phase(point.at(live, 3849), ChartMark.Phase.POINT);
             phase(point.at(live, 3850), ChartMark.Phase.CLEAR);

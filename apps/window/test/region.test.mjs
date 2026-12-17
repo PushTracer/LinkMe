@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {readRegion,RegionDraft,overlaySize} from '../client/region.mjs';
 import {Peer,readMessage,pointerAt,videoRect} from '../client/peer.mjs';
 
@@ -95,5 +96,19 @@ test('large, portrait and odd-sized sources keep the overlay bounded',()=>{
   for(const bad of [0,-1,Infinity,65536,NaN,3.5,'200']){
     assert.equal(overlaySize(bad,500),null);
     assert.equal(overlaySize(500,bad),null);
+  }
+});
+
+test('desktop, browser and Android use the same sixteen outline fixtures',()=>{
+  const url=new URL('../../../test-v2/region-vectors.txt',import.meta.url);
+  const cases=readFileSync(url,'utf8').trim().split(/\r?\n/);
+  assert.equal(cases.length,16);
+  for(const line of cases){
+    const [x,y,x2,y2,...want]=line.split(' ').map(n=>Number(n)/1000);
+    const draft=new RegionDraft(1,720,400,0);
+    assert.equal(draft.pick({x,y}),null);
+    const box=draft.pick({x:x2,y:y2});
+    if(!want.length)assert.equal(box,null);
+    else assert.deepEqual([box.x,box.y,box.right,box.bottom],want);
   }
 });
