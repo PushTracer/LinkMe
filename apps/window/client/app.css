@@ -52,3 +52,33 @@ input{background:var(--bg);border:1px solid var(--stroke);padding:14px 15px;min-
 #deadline:not([hidden]) ~ #landing button:disabled{cursor:not-allowed}
 #localBadge[data-t=localUnavailable]:before,#localBadge[data-t=localClosed]:before{background:#89918f}
 #landing input:disabled{cursor:not-allowed;opacity:.72}
+
+#supportNote{margin:-8px 0 18px;border-radius:12px}
+.supportPanel{max-width:100%;overflow-wrap:anywhere;background:var(--paper);border:1px solid var(--stroke);border-radius:15px;padding:0 19px}
+.supportPanel summary{display:flex;align-items:center;flex-wrap:wrap;text-align:left;gap:6px 14px;padding:15px 0;font-size:15px;color:var(--ink)}
+.supportPanel summary:after{content:'+';font:500 19px monospace;margin-left:auto}
+.supportPanel[open] summary:after{content:'−'}
+.supportPanel summary::-webkit-details-marker{display:none}
+#supportSummary{font-size:13px;color:var(--dim);font-weight:500}
+.supportPanel p,.supportPanel dd,#checkResult{font-size:14px}
+.supportPanel p{margin:0}
+.supportPanel dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.supportPanel dl>div{background:var(--bg);padding:14px;border-radius:11px}
+.supportPanel dt{font-size:14px;line-height:1.45;color:var(--dim)}
+.supportPanel dd{font-weight:650;margin:6px 0 0;line-height:1.45}
+.supportPanel dd:before{display:inline-block;content:'';width:8px;height:8px;vertical-align:1px;margin-right:7px;border-radius:50%;background:#b96d1b}
+.supportPanel dd[data-state=present]:before{background:#18916e}
+.supportPanel .recheck{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between}
+.supportPanel button{font-size:14px}
+#checkResult{color:var(--dim);padding-bottom:16px}
+#checkResult:not(:empty){padding-top:12px}
+@media(max-width:675px){.supportPanel{padding:0 14px}.supportPanel dl{grid-template-columns:repeat(2,minmax(0,1fr))}.supportPanel dl>div{padding:12px}.supportPanel dd:before{display:none}}
+@media(max-width:390px){.supportPanel dl{grid-template-columns:1fr}.supportPanel summary{display:grid;grid-template-columns:1fr auto}.supportPanel summary:after{grid-column:2;grid-row:1}#supportSummary{grid-row:2;grid-column:1/-1}}
+
+#roleCards.viewerOnly{grid-template-columns:minmax(0,1fr);max-width:640px}
+#roleCards.viewerOnly .joincard{border-color:var(--stroke)}
+#roleCards.viewerOnly #joinForm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:10px}
+#roleCards.viewerOnly label{grid-column:1/-1}
+#roleCards.viewerOnly input{margin:0}
+#roleCards.viewerOnly button{margin:0}
+@media(max-width:580px){#roleCards.viewerOnly #joinForm{grid-template-columns:minmax(0,1fr)}}

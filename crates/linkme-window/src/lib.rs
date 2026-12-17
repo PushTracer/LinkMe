@@ -159,6 +159,7 @@ async fn asset(State(s): State<Arc<Server>>, uri: Uri, headers: HeaderMap) -> Re
         "/app.mjs" => ("text/javascript; charset=utf-8", page!("app.mjs")),
         "/capture.mjs" => ("text/javascript; charset=utf-8", page!("capture.mjs")),
         "/locale.mjs" => ("text/javascript; charset=utf-8", page!("locale.mjs")),
+        "/capabilities.mjs" => ("text/javascript; charset=utf-8", page!("capabilities.mjs")),
         "/lease.mjs" => ("text/javascript; charset=utf-8", page!("lease.mjs")),
         "/quality.mjs" => ("text/javascript; charset=utf-8", page!("quality.mjs")),
         "/peer.mjs" => ("text/javascript; charset=utf-8", page!("peer.mjs")),

@@ -136,6 +136,7 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
         ("/", "200"),
         ("/quality.mjs", "200"),
         ("/lease.mjs", "200"),
+        ("/capabilities.mjs", "200"),
         ("/not-a-file", "404"),
     ] {
         let mut socket = std::net::TcpStream::connect(&addr).unwrap();
@@ -156,6 +157,10 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
             let (_, tail) = response.split_once("data-portal-ms=\"").unwrap();
             let left = tail.split('"').next().unwrap().parse::<u64>().unwrap();
             assert!((service.remaining_ms()..=PORTAL_MS).contains(&left));
+        }
+        if path == "/capabilities.mjs" {
+            assert!(response.contains("export function browserSupport"));
+            assert!(response.contains("text/javascript"));
         }
         if path == "/lease.mjs" {
             assert!(response.contains("export class SessionLease"));

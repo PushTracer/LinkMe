@@ -9,10 +9,11 @@
 <section id="landing">
 <div id="portalLine" hidden><span data-t="portalLeft">本机入口剩余</span> <time id="portalTime"></time></div>
 <div class="intro"><span class="eyebrow" data-t="eyebrow">01 · 连接</span>
-<h1 data-t="headline">一起看，随时停。</h1><p data-t="lead">输入一次性邀请码，经双方确认后，再由分享者选择要展示的窗口。</p>
+<h1 id="headline" data-t="headline">一起看，随时停。</h1><p id="lead" data-t="lead">输入一次性邀请码，经双方确认后，再由分享者选择要展示的窗口。</p>
 </div>
-<div class="grid">
-<section class="hostcard">
+<p id="supportNote" class="warning" role="status" hidden></p>
+<div id="roleCards" class="grid">
+<section id="hostCard" class="hostcard">
 <div class="art" aria-hidden="true">
 <svg viewBox="0 0 290 160" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M90 129h135M133 102v24m34-24v24" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
 <rect x="47" y="12" width="206" height="103" rx="13" fill="#145c4c" stroke="currentColor" stroke-width="3"/>
@@ -24,17 +25,32 @@
 <path d="m61 67 35 17-13 5 8 16-7 3-9-15-10 11z" fill="#fff" stroke="#123f36" stroke-width="2" stroke-linejoin="round"/>
 </svg>
 </div>
-<h2 data-t="host">分享一个窗口</h2><p data-t="hostBody">仅在我同意后，对方才能观看。对方不能操作我的设备。</p>
-<button class="primary" id="create" data-t="create">创建一次性邀请</button></section>
+<h2 id="hostTitle" data-t="host">分享一个窗口</h2><p id="hostBody" data-t="hostBody">仅在我同意后，对方才能观看。对方不能操作我的设备。</p>
+<button class="primary" id="create" data-t="create" aria-describedby="supportNote">创建一次性邀请</button></section>
 <section class="joincard"><div class="labelrow"><h2 data-t="join">加入协助</h2><span class="badge" data-t="guestBadge">仅观看</span></div>
 <p data-t="joinBody">向分享者索取 12 位邀请码。</p>
 <form id="joinForm"><label for="code" data-t="codeTitle">邀请码</label>
 <input id="code" dir="ltr" placeholder="ABCD EFGH JKLM" autocomplete="off" maxlength="16" autocapitalize="characters" spellcheck="false" required>
-<button id="join" data-t="joinButton">请求加入</button></form>
+<button id="join" data-t="joinButton" aria-describedby="supportNote">请求加入</button></form>
 </section></div>
-<div class="identity">
+<div class="identity" id="identity">
 <label for="name" data-t="name">我的显示名称</label><input id="name" maxlength="36" autocomplete="off" placeholder="本机用户">
 <span data-t="nameHint">仅向本次连接的另一方显示。</span></div>
+<details id="supportPanel" class="supportPanel">
+<summary><span data-t="supportTitle">浏览器能力检查</span><span id="supportSummary"></span></summary>
+<p class="muted" data-t="supportPrivacy">仅检查本页能否使用相关接口，不测试网络，不读取屏幕或剪贴板内容，不申请权限。</p>
+<dl>
+<div><dt data-t="checkCore">安全会话</dt><dd id="check-core"></dd></div>
+<div><dt data-t="checkDemo">测试图预览</dt><dd id="check-demo"></dd></div>
+<div><dt data-t="checkPicker">窗口选择器</dt><dd id="check-picker"></dd></div>
+<div><dt data-t="checkTiming">逐帧统计</dt><dd id="check-timing"></dd></div>
+<div><dt data-t="checkCopy">复制邀请码</dt><dd id="check-copy"></dd></div>
+<div><dt data-t="checkFull">全屏查看</dt><dd id="check-full"></dd></div>
+</dl>
+<div class="recheck"><p data-t="supportLimits">接口存在不代表已授权或能成功连接。实际分享仍需双方确认。</p>
+<button id="refreshSupport" class="secondary" data-t="recheck">重新检查</button></div>
+<div id="checkResult" role="status" aria-live="polite"></div>
+</details>
 </section>
 <section id="pending" hidden>
 <div class="intro"><div class="labelrow"><span class="eyebrow" data-t="verifyEyebrow">02 · 确认</span><time id="ttl">00:00</time></div>

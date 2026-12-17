@@ -3,6 +3,7 @@ import {Peer,remainingTime,codeText,friendly,videoRect,pointerAt,sample} from '.
 import {words} from './locale.mjs';
 import {watchVideo} from './quality.mjs';
 import {clock,PortalLease,SessionLease,clockHint} from './lease.mjs';
+import {browserSupport,hostHint} from './capabilities.mjs';
 
 const $=id=>document.getElementById(id);
 const show=(id,on)=>{$(id).hidden=!on;};
@@ -12,6 +13,40 @@ const portal=new PortalLease(Number(document.documentElement.dataset.portalMs));
 let session=null,busy=false,uiEn=false,noticeKey='',portalError=false;
 try{uiEn=localStorage.getItem('language')==='en';}catch{/* optional */}
 let t=words(uiEn);
+let support=browserSupport(window);
+function buttons(){
+  const locked=busy||!portal.read();
+  $('create').disabled=locked||!support.host;
+  $('join').disabled=$('code').disabled=locked||!support.viewer;
+  $('name').disabled=locked||!support.viewer;
+}
+function displaySupport(announce=false){
+  const summary=t(support.summary);
+  put('supportSummary',summary);
+  const watch=support.viewer&&!support.host,chart=support.demo&&!support.picker;
+  put('headline',t(!support.core?'needBrowser':watch?'watchTitle':'headline'));
+  put('lead',t(!support.core?'connectionHelp':watch?'watchLead':chart?'demoLead':'lead'));
+  put('hostTitle',t(chart?'demoHost':'host'));put('hostBody',t(chart?'demoBody':'hostBody'));
+  show('roleCards',support.viewer);show('identity',support.viewer);
+  show('hostCard',support.host);$('roleCards').classList.toggle('viewerOnly',watch);
+  if(!support.viewer){
+    $('code').value=$('name').value='';
+    $('supportPanel').open=true;
+  }
+  const key=!support.core?'unsupported':support.summary==='interfacesPresent'?'':hostHint(support);
+  show('supportNote',!!key&&!!portal.read());put('supportNote',key?t(key):'');
+  for(const field of ['core','demo','picker','timing','copy','full']){
+    const id='check-'+field;
+    $(id).dataset.state=support[field]?'present':'absent';
+    put(id,t(support[field]?'supported':field==='copy'?'manualCopy':field==='timing'?'noTiming':'notSupported'));
+  }
+  put('checkResult',announce?t('checked')+summary:'');
+  buttons();
+}
+$('refreshSupport').onclick=()=>{
+  if(session||busy||!portal.read())return;
+  support=browserSupport(window);displaySupport(true);
+};
 function notify(key=''){
   noticeKey=key;show('notice',!!key);put('notice',key?t(key):'');
 }
@@ -20,6 +55,7 @@ function language(){
   document.title=t('title');put('lang',uiEn?'中文':'EN');
   $('lang').lang=uiEn?'zh-CN':'en';$('name').placeholder=t('defaultName');
   for(const e of document.querySelectorAll('[data-t]'))e.textContent=t(e.dataset.t);
+  displaySupport();
   if(session)render(session);
   else portalStatus();
 }
@@ -39,6 +75,7 @@ function portalStatus(grant){
       $(id).disabled=true;$(id).value='';
     }
     $('create').disabled=$('join').disabled=true;
+    show('supportPanel',false);show('supportNote',false);
     const badge=portalError?'localUnavailable':'localClosed';
     $('localBadge').dataset.t=badge;put('localBadge',t(badge));
     if(noticeKey)notify();
@@ -132,7 +169,7 @@ function playback(s){
   const video=$('screen');
   s.canMark=state==='playing'||state==='quiet'||
     (state==='unknown'&&video.readyState>=2&&video.videoWidth>0&&!video.paused);
-  show('full',s.canMark&&!!document.fullscreenEnabled);
+  show('full',s.canMark&&support.full);
   if(s.canMark){
     $('frame').setAttribute('role','button');$('frame').tabIndex=0;
     $('frame').setAttribute('aria-label',t('markCenter'));
@@ -155,7 +192,10 @@ function stopLocal(s,key='closed',remote=true){
   for(const id of ['ttl','liveTime'])put(id,'');
   $('liveTime').removeAttribute('aria-label');
   show('landing',true);portalStatus();
-  if(portal.read()){notify(key);$('create').focus();}
+  if(portal.read()){
+    displaySupport();notify(key);
+    $(support.host?'create':support.viewer?'code':'refreshSupport').focus();
+  }
   else{notify();$('deadline').focus();}
 }
 function fail(s,e){
@@ -173,6 +213,8 @@ function submitAction(s,action,body={}){
     const view=await api(action,body,s.token);
     if(!isCurrent(s))return;
     if(!s.lease.receive(view,sent)){stopLocal(s,s.lease.read().reason);return;}
+    if(s.view.state==='waiting'&&view.state!=='waiting'&&
+       ['copied','selectedCode','copyFailed'].includes(noticeKey))notify();
     s.view=view;
     await advance(s);
     if(!stillOpen(s))return;
@@ -182,11 +224,12 @@ function submitAction(s,action,body={}){
 }
 async function begin(role){
   if(session||busy||!portal.read())return;
-  if(!window.RTCPeerConnection||!crypto.subtle||!window.isSecureContext){notify('unsupported');return;}
+  support=browserSupport(window);displaySupport();
+  if(!(role==='host'?support.host:support.viewer)){notify(support.core?'sourceMissing':'unsupported');return;}
   const name=$('name').value.trim()||t('defaultName');
   const code=codeText($('code').value);
   if(role==='helper'&&!/^[A-HJ-NP-Z2-9]{12}$/.test(code)){notify('invalid');return;}
-  busy=true;$('join').disabled=$('create').disabled=true;notify();
+  busy=true;buttons();notify();
   try{
     const sent=clock();
     const v=role==='host'?await api('create',{name}):await api('join',{name,code});
@@ -201,7 +244,7 @@ async function begin(role){
     checkPortalError(e);
     if(portal.read())notify(e.message);
     else portalStatus();
-  }finally{busy=false;$('join').disabled=$('create').disabled=!portal.read();}
+  }finally{busy=false;buttons();}
 }
 async function advance(s){
   const v=s.view;
@@ -235,11 +278,13 @@ function render(s){
     show('qualityPanel',!host&&!!s.kind);
     put('peerLive',v.peer);
     if(host||!s.kind)put('liveBadge',t(s.draft?'preview':s.kind==='screen'?'screenOn':s.kind==='demo'?'demoOn':'connected'));
-    show('stop',host&&!!s.kind);show('share',host&&!s.kind&&!s.draft);show('demo',host&&!s.kind&&!s.draft);
+    show('stop',host&&!!s.kind);
+    show('share',host&&support.picker&&!s.kind&&!s.draft);
+    show('demo',host&&support.demo&&!s.kind&&!s.draft);
     for(const id of ['publish','discard','draftWarning'])show(id,host&&!!s.draft);
     if(s.draft)previewAction(s);
     show('empty',!s.kind&&!s.draft);show('screen',!!(s.kind||s.draft));
-    put('screenText',t(host?'hostReady':'guestReady'));
+    put('screenText',t(host?hostHint(support):'guestReady'));
     if(!host&&s.kind)playback(s);
     else{show('full',false);put('tip',s.kind?t('marker'):'');}
     $('share').disabled=$('demo').disabled=!!s.choosing;
@@ -249,7 +294,8 @@ function render(s){
   const waiting=v.state==='waiting',pending=v.state==='pending',verify=v.state==='verify'&&!!s.security;
   const k=waiting?'waiting':pending?(host?'pendingHost':'pendingHelper'):verify?'verify':'negotiating';
   put('status',t(verify&&v.confirmed?'confirmed':k));put('hint',t(k+'Hint'));
-  show('copy',waiting);show('accept',pending&&host);show('peerLine',!!v.peer);put('peerName',v.peer||'');
+  show('copy',waiting);put('copy',t(support.copy?'copy':'selectCode'));
+  show('accept',pending&&host);show('peerLine',!!v.peer);put('peerName',v.peer||'');
   show('challenge',waiting||verify);put('challengeLabel',t(waiting?'codeTitle':'secure'));
   put('digits',waiting?friendly(v.code):verify?friendly(s.security):'');
   show('confirm',verify&&!v.confirmed);put('cancel',t(verify?'mismatch':pending&&host?'deny':'cancel'));
@@ -284,6 +330,10 @@ function allowed(s){
 }
 async function startSharing(kind){
   const s=session;if(!s||!allowed(s)||s.kind||s.choosing||s.draft)return;
+  support=browserSupport(window);
+  if(!(kind==='screen'?support.picker:support.demo)){
+    render(s);notify(hostHint(support));return;
+  }
   s.choosing=true;notify();render(s);
   let stream;
   try{
@@ -349,8 +399,17 @@ $('create').onclick=()=>begin('host');
 $('joinForm').onsubmit=e=>{e.preventDefault();void begin('helper');};
 $('copy').onclick=async()=>{
   const s=session;if(!s||!stillOpen(s)||!s.view.code)return;
-  try{await navigator.clipboard.writeText(s.view.code);if(isCurrent(s))notify('copied');}
-  catch{if(isCurrent(s))notify('copyFailed');}
+  const code=s.view.code;
+  if(support.copy){
+    try{await navigator.clipboard.writeText(code);if(isCurrent(s)&&s.view.code===code)notify('copied');return;}
+    catch{/* Select the visible text for a manual copy instead. */}
+  }
+  if(!isCurrent(s)||s.view.code!==code)return;
+  try{
+    const visible=document.createRange();visible.selectNodeContents($('digits'));
+    const selected=window.getSelection();selected.removeAllRanges();selected.addRange(visible);
+    notify('selectedCode');
+  }catch{notify('copyFailed');}
 };
 $('accept').onclick=()=>{if(!session||session.askedAccept)return;session.askedAccept=true;$('accept').disabled=true;submitAction(session,'accept');};
 $('confirm').onclick=()=>{if(!session||session.askedConfirm||!session.security)return;session.askedConfirm=true;$('confirm').disabled=true;submitAction(session,'confirm');};
