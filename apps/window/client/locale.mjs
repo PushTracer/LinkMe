@@ -1,4 +1,13 @@
 const copy={
+  localUnavailable:['入口不可用','Unavailable'],
+  localLost:['联系不上本机入口，已停止共享。请回到桌面端检查入口，再从那里打开新窗口。','Local preview unavailable. Sharing stopped. Check the desktop app and open a new window from there.'],
+  localClosed:['入口已关闭','Closed'],
+  portalLeft:['本机入口剩余','Local preview closes in'],
+  sessionLeft:['会话剩余','Session time left'],
+  portalExpired:['本机入口已到期。请从桌面端重新开启，再创建新邀请。','Local preview expired. Reopen it in the desktop app and create a new invitation.'],
+  portalSoon:['本机入口将在一分钟内关闭，届时所有会话都会结束。','Local preview closes in less than a minute. All sessions end when it closes.'],
+  portalLimited:['本机入口会先关闭，本次可用时间已相应缩短。','This session ends early when the local preview closes. The timer includes that limit.'],
+  sessionSoon:['会话将在一分钟内结束。到期后需要重新邀请和确认。','This session ends in less than a minute. To continue, send a new invitation and confirm again.'],
   frameWait:['等待第一帧','Waiting for picture'],
   frameMissing:['未观察到首帧','No first frame yet'],
   frameQuiet:['画面暂无更新','No recent frames'],

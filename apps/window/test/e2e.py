@@ -86,6 +86,9 @@ def main():
             pg.on('request',lambda req: external.append(req.url) if not req.url.startswith(url) else None)
             pg.on('response',lambda r:responses.append([r.status,r.url]) if r.status>=400 else None)
             pg.goto(url)
+            expect(pg.locator('#portalLine')).to_be_visible()
+            assert pg.locator('#portalTime').inner_text().split(':')[0] in {'44','45'}
+            expect(pg.locator('#deadline')).not_to_be_visible()
             no_overflow(pg)
         try:
             snap(host,'01-desktop');snap(viewer,'01-phone')
@@ -278,6 +281,14 @@ def main():
                 expect(pg.locator('#landing')).to_be_visible(timeout=6000)
                 assert pg.evaluate("() => !document.querySelector('#screen').srcObject")
                 assert pg.locator('#messages').inner_text()==''
+                # Either the peer closed first or the transport failed first.
+                # In either case a dead local launcher must not offer retry loops.
+                if pg.locator('#create').is_enabled():
+                    pg.locator('#create').click()
+                expect(pg.locator('#deadline')).to_contain_text('联系不上本机入口',timeout=6000)
+                expect(pg.locator('#create')).to_be_disabled()
+                expect(pg.locator('#join')).to_be_disabled()
+                assert not pg.locator('#name').input_value()
             print('NATIVE_CLOSE_CLEARS_BOTH_VIEWS_OK',flush=True)
             assert not external, 'external request observed'
             assert not errors,errors

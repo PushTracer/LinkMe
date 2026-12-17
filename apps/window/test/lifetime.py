@@ -1,0 +1,148 @@
+"""Exercise expiry in two isolated browser contexts using only a synthetic chart.
+
+Default: shorten ONLY the displayed launcher's local deadline in test HTML.
+--wall-clock: no substitutions. Keep the genuine service up for 45 minutes;
+exercise one continuous share until its 30-minute grant expires and a new share
+until the launcher closes. Never use a private desktop, microphone or camera.
+"""
+import argparse
+import errno
+import os
+import re
+import socket
+import time
+from urllib.parse import urlsplit
+
+from e2e import expect, frame_ready, local_server, no_overflow, pair, sync_playwright
+from soak import absent, remaining
+
+
+def cleared(pages, *, launcher):
+    for page in pages:
+        expect(page.locator("#landing")).to_be_visible(timeout=9000)
+        absent(page)
+        for field in ("#messages", "#digits", "#peerLive", "#metrics", "#liveTime", "#ttl"):
+            assert not page.locator(field).inner_text(), field
+        if launcher:
+            expect(page.locator("#deadline")).to_contain_text("本机入口已到期", timeout=4000)
+            expect(page.locator("#localBadge")).to_have_text("入口已关闭")
+            for action in ("#create", "#join", "#name", "#code"):
+                expect(page.locator(action)).to_be_disabled()
+            for field in ("#name", "#code"):
+                assert not page.locator(field).input_value()
+            expect(page.locator("#portalLine")).not_to_be_visible()
+        else:
+            expect(page.locator("#create")).to_be_enabled()
+            expect(page.locator("#join")).to_be_enabled()
+            expect(page.locator("#portalLine")).to_be_visible()
+
+
+def exercise(pages, errors, lower, upper, *, launcher):
+    host, viewer = pages
+    pair(host, viewer)
+    start = time.monotonic()
+    seconds = remaining(host)
+    assert lower <= seconds <= upper, seconds
+    for page in pages:
+        assert abs(seconds - remaining(page)) <= 2
+        if launcher:
+            expect(page.locator("#deadline")).to_contain_text("本机入口")
+        no_overflow(page)
+    host.locator("#demo").click()
+    expect(host.locator("#publish")).to_be_visible()
+    assert remaining(host) <= min(30, seconds)
+    host.locator("#publish").click()
+    frame_ready(viewer)
+    host.locator("#chat").fill("Timing check")
+    host.locator("#send").click()
+    expect(viewer.locator("#messages")).to_contain_text("Timing check")
+    viewer.locator("#frame").click()
+    expect(host.locator("#marks")).to_be_visible()
+    print("ACTIVE", "launcher" if launcher else "session", seconds, flush=True)
+    count = previous = previous_mark = 0
+    while (left := start + seconds - time.monotonic()) > 3:
+        assert not errors, errors
+        for page in pages:
+            assert abs(remaining(page) - left) <= 3
+            assert page.locator("#live").is_visible()
+        if not count:
+            viewer.wait_for_function("Number(document.querySelector('#observedFrames').textContent)>0",
+                                     timeout=4000)
+        current = int(viewer.locator("#observedFrames").text_content())
+        assert current > previous, ("no fresh observation", count)
+        previous = current
+        count += 1
+        if left <= 56:
+            for page in pages:
+                expect(page.locator("#deadline")).to_contain_text("一分钟内")
+        elapsed = time.monotonic() - start
+        if elapsed - previous_mark >= 298:
+            previous_mark = elapsed
+            print("CHECKPOINT", round(elapsed), count, current, flush=True)
+            viewer.locator("#frame").click()
+            expect(host.locator("#marks")).to_be_visible()
+        host.wait_for_timeout(max(1000, min(10000, int((left - 2) * 1000))))
+    cleared(pages, launcher=launcher)
+    elapsed = time.monotonic() - start
+    assert abs(seconds - elapsed) < 5
+    assert count and previous
+    print("GRANT_CLEARED", round(elapsed, 2), "samples", count, "observed", previous, flush=True)
+
+
+def run(wall_clock):
+    if not __debug__:
+        raise RuntimeError("Leave test assertions on.")
+    with local_server() as (url, _), sync_playwright() as p:
+        launch = time.monotonic()
+        browser = p.chromium.launch(headless=True, channel=os.getenv("BROWSER_CHANNEL"),
+                                    executable_path=os.getenv("CHROMIUM_BIN") or None)
+        errors = []
+        try:
+            pages = [browser.new_context(locale="zh-CN", viewport={"width": width, "height": 840})
+                     .new_page() for width in (1280, 360)]
+            for page in pages:
+                page.on("pageerror", lambda _: errors.append("page error"))
+                page.on("request", lambda r: errors.append("external") if not r.url.startswith(url + "/") else None)
+                if not wall_clock:
+                    def shorter(route):
+                        response = route.fetch()
+                        ms = int((20 - (time.monotonic() - launch)) * 1000)
+                        assert 14000 < ms <= 20000
+                        content, replaced = re.subn(r'data-portal-ms="\d+"',
+                                                    f'data-portal-ms="{ms}"', response.text())
+                        assert replaced == 1
+                        route.fulfill(response=response, body=content)
+
+                    page.route(url + "/", shorter)
+                page.goto(url)
+                expect(page.locator("#portalLine")).to_be_visible()
+                no_overflow(page)
+            if wall_clock:
+                exercise(pages, errors, 1790, 1800, launcher=False)
+                exercise(pages, errors, 860, 900, launcher=True)
+                elapsed = time.monotonic() - launch
+                assert 2694 <= elapsed <= 2708
+                # Only the exact loopback address returned by this test process.
+                endpoint = urlsplit(url)
+                assert endpoint.hostname == "127.0.0.1" and endpoint.port
+                pages[0].wait_for_timeout(1500)
+                with socket.socket() as sock:
+                    sock.settimeout(2)
+                    assert sock.connect_ex((endpoint.hostname, endpoint.port)) in (errno.ECONNREFUSED, 10061)
+                print("WALL_CLOCK_BOTH_CLEARED_LISTENER_CLOSED", round(elapsed, 2), flush=True)
+            else:
+                exercise(pages, errors, 10, 20, launcher=True)
+                print("SHORTENED_BROWSER_DEADLINE_OK", flush=True)
+            for page in pages:
+                page.locator("#lang").click()
+                expect(page.locator("#deadline")).to_contain_text("Local preview expired")
+                no_overflow(page)
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wall-clock", action="store_true")
+    run(parser.parse_args().wall_clock)

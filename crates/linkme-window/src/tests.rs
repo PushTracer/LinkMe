@@ -125,6 +125,8 @@ fn reject_missing_or_wrong_origin_and_invalid_payload() {
 #[test]
 fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
     let service = LocalWindow::open().unwrap();
+    assert!(service.running());
+    assert!((1..=PORTAL_MS).contains(&service.remaining_ms()));
     let addr = service
         .url()
         .trim_start_matches("http://")
@@ -133,6 +135,7 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
     for (path, status) in [
         ("/", "200"),
         ("/quality.mjs", "200"),
+        ("/lease.mjs", "200"),
         ("/not-a-file", "404"),
     ] {
         let mut socket = std::net::TcpStream::connect(&addr).unwrap();
@@ -150,6 +153,13 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
         assert!(response.contains("frame-ancestors 'none'"));
         if path == "/" {
             assert!(response.contains("LinkMe"));
+            let (_, tail) = response.split_once("data-portal-ms=\"").unwrap();
+            let left = tail.split('"').next().unwrap().parse::<u64>().unwrap();
+            assert!((service.remaining_ms()..=PORTAL_MS).contains(&left));
+        }
+        if path == "/lease.mjs" {
+            assert!(response.contains("export class SessionLease"));
+            assert!(response.contains("text/javascript"));
         }
         if path == "/quality.mjs" {
             assert!(response.contains("export class FrameWindow"));
@@ -215,4 +225,69 @@ fn eight_live_reviews_keep_independent_leases_and_absolute_limits() {
     assert!(db
         .act(1_800_000, "", "create", json!({"name":"new"}))
         .is_ok());
+}
+
+#[test]
+fn a_late_invite_cannot_outlive_the_local_portal_or_extend_it_by_polling() {
+    let mut db = Rooms::default();
+    let start = PORTAL_MS - 8_000;
+    let a = db
+        .act(start, "", "create", json!({"name":"Owner"}))
+        .unwrap();
+    let host = a["token"].as_str().unwrap();
+    assert_eq!(a["remaining"], 8_000);
+    assert_eq!(a["portalRemaining"], 8_000);
+    assert_eq!(a["portalLimited"], true);
+    let b = db
+        .act(
+            start + 50,
+            "",
+            "join",
+            json!({"code":a["code"],"name":"Guest"}),
+        )
+        .unwrap();
+    let guest = b["token"].as_str().unwrap();
+    assert_eq!(b["remaining"], 7_950);
+    let neg = db.act(start + 150, host, "accept", json!({})).unwrap();
+    assert_eq!(neg["remaining"], 7_850);
+    db.act(start + 200, host, "signal", signal("offer"))
+        .unwrap();
+    db.act(start + 300, guest, "signal", signal("answer"))
+        .unwrap();
+    db.act(start + 400, guest, "confirm", json!({})).unwrap();
+    let v = db.act(start + 500, host, "confirm", json!({})).unwrap();
+    assert_eq!(v["state"], "active");
+    assert_eq!(v["remaining"], 7_500);
+    assert_eq!(v["portalLimited"], true);
+    for key in [host, guest] {
+        let v = db.act(PORTAL_MS - 1, key, "poll", json!({})).unwrap();
+        assert_eq!(v["remaining"], 1);
+        assert_eq!(v["portalLimited"], true);
+    }
+    for key in [host, guest] {
+        assert_eq!(
+            db.act(PORTAL_MS, key, "poll", json!({})),
+            Err(Error(410, "portalExpired"))
+        );
+    }
+    // Refuse new work at or after the hard boundary, even before the worker exits.
+    for now in [PORTAL_MS, u64::MAX] {
+        assert_eq!(
+            db.act(now, "", "create", json!({"name":"New"})),
+            Err(Error(410, "portalExpired"))
+        );
+    }
+    assert_eq!(
+        db.act(start + 501, host, "poll", json!({})),
+        Err(Error(410, "ended"))
+    );
+}
+
+#[test]
+fn ordinary_invites_do_not_advertise_extra_grant_time() {
+    let mut db = Rooms::default();
+    let v = db.act(8, "", "create", json!({"name":"Example"})).unwrap();
+    assert_eq!(v["portalRemaining"], PORTAL_MS - 8);
+    assert_eq!(v["portalLimited"], false);
+    assert!(v["remaining"].as_u64().unwrap() < PORTAL_MS - 8);
 }

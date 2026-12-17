@@ -1,11 +1,13 @@
-<!doctype html><html lang="zh-CN"><head>
+<!doctype html><html lang="zh-CN" data-portal-ms="0"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>LinkMe · 只读协助</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.mjs"></script>
 </head><body>
 <header><div class="wrap bar"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"> <span data-t="brand">LinkMe</span><span class="line"></span><span class="sub" data-t="desk">只读协助</span></div>
-<div class="tools"><span class="local" data-t="local">本机验证版</span><button id="lang" class="text" lang="en">EN</button></div></div></header>
+<div class="tools"><span class="local" id="localBadge" data-t="local">本机验证版</span><button id="lang" class="text" lang="en">EN</button></div></div></header>
 <main class="wrap">
+<div id="deadline" class="warning" role="status" aria-live="polite" tabindex="-1" hidden></div>
 <section id="landing">
+<div id="portalLine" hidden><span data-t="portalLeft">本机入口剩余</span> <time id="portalTime"></time></div>
 <div class="intro"><span class="eyebrow" data-t="eyebrow">01 · 连接</span>
 <h1 data-t="headline">一起看，随时停。</h1><p data-t="lead">输入一次性邀请码，经双方确认后，再由分享者选择要展示的窗口。</p>
 </div>

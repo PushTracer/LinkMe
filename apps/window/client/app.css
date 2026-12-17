@@ -44,3 +44,11 @@ input{background:var(--bg);border:1px solid var(--stroke);padding:14px 15px;min-
 #liveBadge[data-playback=missing]:before,#liveBadge[data-playback=quiet]:before{background:#ffcd73}
 #liveTime{white-space:nowrap}
 #publish:disabled{cursor:wait;opacity:.75}
+
+#portalLine{text-align:right;font-size:13px;line-height:1.6;color:var(--dim);margin-block:12px -4px}
+#portalTime{font-size:14px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
+#deadline{margin-top:16px;border-radius:10px;overflow-wrap:anywhere}
+#deadline:focus{outline-offset:3px}
+#deadline:not([hidden]) ~ #landing button:disabled{cursor:not-allowed}
+#localBadge[data-t=localUnavailable]:before,#localBadge[data-t=localClosed]:before{background:#89918f}
+#landing input:disabled{cursor:not-allowed;opacity:.72}

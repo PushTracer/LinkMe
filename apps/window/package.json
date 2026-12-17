@@ -1,14 +1,15 @@
 {
   "name": "linkme-window-checks",
   "private": true,
-  "version": "2.0.0-alpha.5",
+  "version": "2.0.0-alpha.6",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/capture.test.mjs test/quality.test.mjs",
+    "test": "node --test test/capture.test.mjs test/quality.test.mjs test/lease.test.mjs",
     "test:e2e": "python test/e2e.py",
-    "test:soak": "python test/soak.py"
+    "test:soak": "python test/soak.py",
+    "test:lifetime": "python test/lifetime.py"
   }
 }

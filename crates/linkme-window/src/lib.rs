@@ -24,6 +24,10 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+// All clients share this one fixed launcher deadline. A new invitation,
+// refreshed page or successful confirmation never reopens the local service.
+const PORTAL_MS: u64 = 45 * 60 * 1000;
+
 struct Meter {
     slot: u64,
     counts: [u32; 3],
@@ -134,13 +138,28 @@ async fn asset(State(s): State<Arc<Server>>, uri: Uri, headers: HeaderMap) -> Re
     if !s.origin(&headers, false) {
         return harden(StatusCode::FORBIDDEN.into_response());
     }
+    let left = PORTAL_MS.saturating_sub(s.now());
+    if left == 0 {
+        return harden(StatusCode::GONE.into_response());
+    }
+    if uri.path() == "/" {
+        // Only a numeric countdown is embedded. Never put capability keys in HTML.
+        let html = page!("index.html").replacen(
+            "data-portal-ms=\"0\"",
+            &format!("data-portal-ms=\"{left}\""),
+            1,
+        );
+        return harden(
+            ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response(),
+        );
+    }
     let (mime, content) = match uri.path() {
-        "/" => ("text/html; charset=utf-8", page!("index.html")),
         "/app.css" => ("text/css; charset=utf-8", page!("app.css")),
         "/icon.svg" => ("image/svg+xml", page!("icon.svg")),
         "/app.mjs" => ("text/javascript; charset=utf-8", page!("app.mjs")),
         "/capture.mjs" => ("text/javascript; charset=utf-8", page!("capture.mjs")),
         "/locale.mjs" => ("text/javascript; charset=utf-8", page!("locale.mjs")),
+        "/lease.mjs" => ("text/javascript; charset=utf-8", page!("lease.mjs")),
         "/quality.mjs" => ("text/javascript; charset=utf-8", page!("quality.mjs")),
         "/peer.mjs" => ("text/javascript; charset=utf-8", page!("peer.mjs")),
         _ => return harden(StatusCode::NOT_FOUND.into_response()),
@@ -149,6 +168,7 @@ async fn asset(State(s): State<Arc<Server>>, uri: Uri, headers: HeaderMap) -> Re
 }
 pub struct LocalWindow {
     url: String,
+    started: Instant,
     exit: Option<oneshot::Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -165,6 +185,7 @@ impl LocalWindow {
             tokio::net::TcpListener::from_std(sock)?
         };
         let s = Arc::new(Server::new(addr.to_string()));
+        let started = s.started;
         let app = Router::new()
             .route("/api/{action}", post(api))
             .fallback(get(asset))
@@ -176,15 +197,19 @@ impl LocalWindow {
             .spawn(move || {
                 rt.block_on(async move {
                     let mut tick = tokio::time::interval(Duration::from_secs(1));
+                    let deadline = tokio::time::sleep_until(
+                        (started + Duration::from_millis(PORTAL_MS)).into(),
+                    );
+                    tokio::pin!(deadline);
                     let service = axum::serve(listener, app).into_future();
                     tokio::pin!(service);
                     loop {
                         tokio::select! {
                             biased;
                             _=&mut shutdown=>break,
+                            _=&mut deadline=>break,
                             _=&mut service=>break,
                             _=tick.tick()=>{
-                                if s.started.elapsed()>=Duration::from_secs(45*60){break;}
                                 let Ok(mut data)=s.store.lock()else{break;};
                                 data.rooms.expire(s.now());
                             }
@@ -194,6 +219,7 @@ impl LocalWindow {
             })?;
         Ok(Self {
             url: format!("http://{addr}/"),
+            started,
             exit: Some(exit),
             worker: Some(worker),
         })
@@ -201,8 +227,11 @@ impl LocalWindow {
     pub fn url(&self) -> &str {
         &self.url
     }
+    pub fn remaining_ms(&self) -> u64 {
+        PORTAL_MS.saturating_sub(self.started.elapsed().as_millis() as u64)
+    }
     pub fn running(&self) -> bool {
-        self.worker.as_ref().is_some_and(|w| !w.is_finished())
+        self.remaining_ms() > 0 && self.worker.as_ref().is_some_and(|w| !w.is_finished())
     }
 }
 impl Drop for LocalWindow {

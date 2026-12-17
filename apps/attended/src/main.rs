@@ -47,6 +47,7 @@ type Check = mpsc::Receiver<Result<Report, ()>>;
 struct Preview {
     window: Option<linkme_window::LocalWindow>,
     window_failed: bool,
+    window_expired: bool,
     pair_mode: bool,
     pair_panel: pairing::PairPanel,
     start: Instant,
@@ -61,6 +62,7 @@ impl Default for Preview {
         Self {
             window: None,
             window_failed: false,
+            window_expired: false,
             pair_mode: true,
             pair_panel: pairing::PairPanel::default(),
             start: Instant::now(),
@@ -338,7 +340,9 @@ impl Preview {
 
     fn browser_mode(&mut self, ui: &mut egui::Ui) {
         let en = self.english;
-        if self.window.as_ref().is_some_and(|w| !w.running()) {
+        if let Some(w) = self.window.as_ref().filter(|w| !w.running()) {
+            self.window_expired = w.remaining_ms() == 0;
+            self.window_failed = !self.window_expired;
             self.window = None;
         }
         if self.window.is_some() {
@@ -359,14 +363,18 @@ impl Preview {
                     "在同一台电脑的两个浏览器窗口打开下方地址。一个窗口创建邀请，另一个加入。核对数字后才能预览，确认分享后对方才能看见。",
                     "Open this local address in two windows on this computer. Confirm the numbers, preview your selection privately, then choose whether to share.")).size(16.).color(INK));
                 ui.add_space(10.);
-                let url=self.window.as_ref().unwrap().url().to_owned();
+                let window=self.window.as_ref().unwrap();
+                let seconds=window.remaining_ms().div_ceil(1000);
+                let prefix=label(en, "本机入口剩余", "Local preview closes in");
+                ui.label(Text::new(format!("{prefix}  {:02}:{:02}",seconds/60,seconds%60)).color(if seconds<=60 {RED} else {GREEN}).strong());
+                let url=window.url().to_owned();
                 ui.monospace(&url);ui.add_space(10.);
                 if action(ui,label(en,"在浏览器打开一扇窗口","Open one browser window"),true){
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
                 }
                 if ui.button(label(en,"复制本机地址","Copy local address")).clicked(){ui.ctx().copy_text(url);}
                 ui.add_space(14.);
-                ui.label(Text::new(label(en,"仅允许单个窗口或标签页，不采集音频。退出此入口后，本机临时服务关闭。最长运行 45 分钟。","One window or tab only. No audio. The local preview closes when you stop it or after 45 minutes.")).color(GRAY));
+                ui.label(Text::new(label(en,"仅允许单个窗口或标签页，不采集音频。退出此入口后，本机临时服务关闭。会话不能超过入口剩余时间。","One window or tab only. No audio. Closing this local preview ends all sessions. No session can run past the timer.")).color(GRAY));
                 if action(ui,label(en,"关闭只读预览","Stop local preview"),false){self.window=None;}
             });
         } else {
@@ -388,6 +396,17 @@ impl Preview {
                 if ui.add_sized([ui.available_width(), 44.], button).clicked() {
                     self.window = linkme_window::LocalWindow::open().ok();
                     self.window_failed = self.window.is_none();
+                    self.window_expired = false;
+                }
+                if self.window_expired {
+                    ui.label(
+                        Text::new(label(
+                            en,
+                            "本机入口已到期。要继续，请重新开启并创建新邀请。",
+                            "Local preview expired. Open it again and create a new invitation.",
+                        ))
+                        .color(GRAY),
+                    );
                 }
                 if self.window_failed {
                     ui.label(
@@ -578,6 +597,31 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn local_window_countdown_renders_in_both_languages() {
+        let ctx = egui::Context::default();
+        let mut app = Preview {
+            window: Some(linkme_window::LocalWindow::open().unwrap()),
+            ..Default::default()
+        };
+        for en in [false, true] {
+            app.english = en;
+            for w in [460., 1050.] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(w, 560.),
+                    )),
+                    ..Default::default()
+                };
+                let result = ctx.run(input, |c| app.render(c));
+                assert!(!result.shapes.is_empty());
+                assert!(result.shapes.iter().all(|x| x.clip_rect.is_finite()));
+                assert!(app.window.as_ref().unwrap().running());
+            }
+        }
+    }
+
     #[test]
     fn revocation_drops_pending_telemetry_and_sample() {
         let mut app = Preview::default();

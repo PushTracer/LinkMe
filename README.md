@@ -1,8 +1,8 @@
-# LinkMe · 2.0.0-alpha.5
+# LinkMe · 2.0.0-alpha.6
 
 **先核对，再分享，随时停止。** 在一台电脑上打开两个 LinkMe 窗口，就能体验邀请、核对、分享和临时标注。默认双窗模式通过本机 QUIC 传送合成图块；独立的只读窗口模式使用 WebRTC，须明确选择、预览并再次确认才会分享。
 
-桌面端为 alpha.5，Android 离线预演为 alpha.4。**此版本不能连接另一台设备，不是远程控制正式版。**
+桌面端为 alpha.6，Android 离线预演为 alpha.4。**此版本不能连接另一台设备，不是远程控制正式版。**
 
 | 入口 | 可以做什么 | 限制 |
 | --- | --- | --- |
@@ -35,6 +35,8 @@ cargo run --locked -p linkme-attended
 4. 观看端收到共享通知后，先显示「等待第一帧」。四秒仍未观察到第一帧时提示「未观察到首帧」；已播出过画面、此后四秒没有更新时提示「画面暂无更新」。两者都不是网络故障结论。无法获取逐帧统计时单独标明。看到画面后，观看者可以点画面，或在画面获得键盘焦点后按 Enter 或空格标记中心。「查看播放情况」只显示本轮的首帧等待、观察到的帧数和最近帧率，不是网络测速。窗口跟随系统明暗模式。
 5. 点击「停止共享」、按 Esc 或使用系统停止共享控件。重新分享必须重新选择并确认。任一方结束即关闭这次会话。回到桌面程序关闭入口，或退出程序，临时本机服务随之停止。
 
+桌面入口最多开启 45 分钟，一次双方确认后的会话最多 30 分钟。两者取较短时间。例如入口只剩 8 分钟，即使现在才确认，会话也最多只剩 8 分钟。页面在最后一分钟提醒；到期后旧入口不可用，需要在桌面端重新开启并创建新邀请。未确认的预览同样不能超时。
+
 页面资源已内嵌，不需要安装 Node 服务或另行部署。该模式需要支持 WebRTC 的现代浏览器；没有可用的本地 ICE 路径时应停止会话。手动复制的邀请码可能保留在系统剪贴板历史，显示名称不是已经验证的身份。
 
 ## Android 手机和平板
@@ -61,7 +63,7 @@ cargo test --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
 
 # 浏览器媒体策略单测（仅开发者测试需要 Node 22+）
-node --test apps/window/test/capture.test.mjs apps/window/test/quality.test.mjs
+node --test apps/window/test/capture.test.mjs apps/window/test/quality.test.mjs apps/window/test/lease.test.mjs
 
 # Linux + JDK 17：包含真实的 Java → Rust JNI 冒烟测试
 python3 tools/verify.py --jni

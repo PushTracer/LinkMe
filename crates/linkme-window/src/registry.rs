@@ -1,6 +1,7 @@
 //! Local signaling only. Media flows between the two consenting clients.
 //! A room is never restored. Stop, expiry, lease loss and failed verification
 //! all invalidate both keys, the one-time invitation and transient SDP.
+use super::PORTAL_MS;
 use data_encoding::BASE64URL_NOPAD;
 use linkme_session::{Actor, Event, Session, State};
 use rand::{rngs::OsRng, Rng, RngCore};
@@ -171,7 +172,9 @@ impl Room {
         let remaining = self
             .negotiation
             .map_or(left, |t| t.saturating_sub(now).min(left));
-        let mut data = json!({"id":self.id,"role":role,"state":phase,"remaining":remaining,
+        let portal = PORTAL_MS.saturating_sub(now);
+        let mut data = json!({"id":self.id,"role":role,"state":phase,"remaining":remaining.min(portal),
+            "portalRemaining":portal,"portalLimited":portal<=remaining,
             "peer":other.map(|p|&p.name),"confirmed":yes,
             "signal":other.and_then(|p|p.signal.as_ref())});
         if first {
@@ -189,10 +192,17 @@ pub(crate) struct Rooms {
 }
 impl Rooms {
     pub(crate) fn expire(&mut self, now: u64) {
-        self.rooms.retain_mut(|r| !r.expired(now));
+        if now >= PORTAL_MS {
+            self.rooms.clear();
+        } else {
+            self.rooms.retain_mut(|r| !r.expired(now));
+        }
     }
     pub(crate) fn act(&mut self, now: u64, key: &str, action: &str, body: Value) -> Result<Value> {
         self.expire(now);
+        if now >= PORTAL_MS {
+            return Err(Error(410, "portalExpired"));
+        }
         if action == "create" {
             exact(&body, &["name"])?;
             if self.rooms.len() >= ROOM_LIMIT {
