@@ -99,6 +99,6 @@ Android 需要 JDK 17、Gradle 8.9、Android SDK 35、Build Tools 35.0.0、NDK 2
 - [linkme-local](crates/linkme-local/src/lib.rs)：本机自检和[双窗口会话](crates/linkme-local/src/pair/mod.rs)，没有通用转发入口。
 - [内置本机入口](crates/linkme-window/src/lib.rs) · [窗口界面](apps/window/client/index.html)：受授权状态约束的临时信令和浏览器端只读视频。
 - [桌面入口](apps/attended/src/main.rs) · [Android 入口](apps/android/attended/src/main/java/com/linkme/attended/MainActivity.kt)
-- [安全与架构](docs/architecture.md) · [验收计划](docs/verification.md) · [迭代证据](docs/acceptance.md) · [离线验收汇总](docs/field-report.md) · [来源与使用边界](NOTICE.md)
+- [安全与架构](docs/architecture.md) · [验收计划](docs/verification.md) · [迭代证据](docs/acceptance.md) · [离线验收汇总](docs/field-report.md) · [桌面构建物料](docs/build-materials.md) · [来源与使用边界](NOTICE.md)
 
 不包含旧部署配置、旧项目历史、私有签名、原有终端/设备输入/文件处理模块或后台服务。请勿把回环自检结果作为跨网络可用性承诺。
