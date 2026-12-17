@@ -31,10 +31,11 @@ export class FrameWindow {
       this.baseline=this.count;
       this.sampleAt=at;
     }
-    return {
-      firstMs:this.first, observed:this.count, fps:this.rate,
-      quiet:this.lastFrame!==null && at-this.lastFrame>=4000
-    };
+    // This is an observation about this player, never an ICE diagnosis.
+    const state=this.lastFrame===null
+      ? (at-this.start<4000?'waiting':'missing')
+      : (at-this.lastFrame<4000?'playing':'quiet');
+    return {firstMs:this.first,observed:this.count,fps:this.rate,state};
   }
 }
 

@@ -47,9 +47,10 @@
 <section id="live" hidden>
 <div class="labelrow livehead"><div><span class="eyebrow" data-t="liveEyebrow">03 · 会话</span><h2 id="peerLive"></h2></div>
 <button class="danger" id="end" data-t="end">结束会话</button></div>
-<div class="livebody"><div class="stage"><div class="stagehead"><span id="liveBadge"></span><span class="quality" id="metrics"></span><time id="liveTime"></time></div>
+<div class="livebody"><div class="stage"><div class="stagehead"><span id="liveBadge" role="status" aria-live="polite"></span><span class="quality" id="metrics"></span><time id="liveTime"></time></div>
 <div id="frame" class="frame"><video id="screen" autoplay muted playsinline hidden></video><div id="empty"><span class="pulse"></span><p id="screenText"></p></div>
 <canvas id="marks" width="1280" height="720" hidden></canvas></div>
+<div id="playbackNote" class="warning" role="status" hidden></div>
 <div id="draftWarning" class="warning" role="status" data-t="draftWarning" hidden>只有你能看见预览。确认窗口没有敏感信息后再分享。</div><div class="stagefoot actions"><button id="share" data-t="share">选择窗口预览</button><button id="demo" class="secondary" data-t="demo">预览测试画面</button>
 <button id="publish" hidden data-t="publish">确认分享这个窗口</button><button id="discard" class="secondary" hidden data-t="discard">取消预览</button>
 <button id="stop" hidden class="danger" data-t="stop">停止共享</button><button id="full" class="secondary" hidden data-t="full">全屏查看</button>
@@ -62,7 +63,6 @@
 <dl><div><dt data-t="firstFrame">首帧等待</dt><dd id="firstFrame">—</dd></div>
 <div><dt data-t="observedFrames">已观察到的帧</dt><dd id="observedFrames">—</dd></div>
 <div><dt data-t="renderRate">最近帧率</dt><dd id="renderRate">—</dd></div></dl>
-<p id="quietNote" class="muted" data-t="quiet" hidden></p>
 <p class="muted" data-t="viewStatsHint"></p>
 </details>
 <p class="muted" data-t="privacy">会话结束后，此页面清除消息和邀请码。请勿分享敏感窗口。</p></section>

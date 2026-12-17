@@ -38,3 +38,9 @@ input{background:var(--bg);border:1px solid var(--stroke);padding:14px 15px;min-
  #notice,.warning{background:#473616;color:#ffedbd}
 }
 @media(forced-colors:active){button,.qualityPanel,.stage,.frame{border:1px solid ButtonText}}
+
+#liveBadge{min-width:0;overflow-wrap:anywhere;line-height:1.4}
+#liveBadge[data-playback=waiting]:before,#liveBadge[data-playback=unknown]:before{background:#c0d6d1}
+#liveBadge[data-playback=missing]:before,#liveBadge[data-playback=quiet]:before{background:#ffcd73}
+#liveTime{white-space:nowrap}
+#publish:disabled{cursor:wait;opacity:.75}

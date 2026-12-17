@@ -25,28 +25,79 @@ function allowed(stream){
   const tracks=stream.getTracks();
   return tracks.length===1&&tracks[0].kind==='video'&&tracks[0].readyState==='live';
 }
-export class PrivatePreview{
-  constructor(stream,onClose,expiresMs=30000){
+// Require a real frame in this draft's own player and time to review it.
+// A quick second click while selecting the source must never publish it.
+const REVIEW_MS=1000;
+
+export class PrivatePreview {
+  constructor(stream,onClose,expiresMs=30000,clock=()=>performance.now()){
     if(!allowed(stream)){release(stream);throw new Error('rejectedSurface');}
     this.source=synthetic.has(stream)?'demo':'screen';this.stream=stream;
     this.track=stream.getVideoTracks()[0];
-    this.expires=performance.now()+expiresMs;
+    this.clock=clock;
+    this.created=clock();
+    if(!Number.isFinite(this.created)||this.created<0||
+       !Number.isFinite(expiresMs)||expiresMs<=0||expiresMs>30000){
+      release(stream);throw new Error('invalidDeadline');
+    }
+    this.expires=this.created+expiresMs;
     this.track.onended=this.track.onmute=()=>this.cancel();
     this.onClose=onClose;
     this.timer=setTimeout(()=>this.cancel(),expiresMs);
   }
+  watch(player){
+    if(!this.stream||this.player||player?.srcObject!==this.stream)return false;
+    this.player=player;
+    const presented=()=>{
+      if(!this.playing())return;
+      const now=this.clock();
+      if(Number.isFinite(now)&&now>=this.created&&now<this.expires)this.first=now;
+    };
+    if(typeof player.requestVideoFrameCallback==='function' &&
+       typeof player.cancelVideoFrameCallback==='function'){
+      this.frame=player.requestVideoFrameCallback(presented);
+    }else{
+      // No frame callback: require local media playback and two paint turns.
+      this.fallback=()=>{
+        if(this.paint!=null||!this.playing())return;
+        this.paint=requestAnimationFrame(()=>{
+          this.paint=requestAnimationFrame(()=>{this.paint=null;presented();});
+        });
+      };
+      player.addEventListener('playing',this.fallback);
+      this.fallback();
+    }
+    return true;
+  }
+  playing(){
+    const v=this.player;
+    return !!this.stream&&v?.srcObject===this.stream&&!v.paused&&!v.ended&&
+      !v.error&&v.readyState>=2&&v.videoWidth>0&&v.videoHeight>0;
+  }
+  ready(){
+    const now=this.clock();
+    return this.playing()&&allowed(this.stream)&&Number.isFinite(now)&&
+      Number.isFinite(this.first)&&now>=this.first+REVIEW_MS&&now<this.expires;
+  }
   take(){
-    if(!this.stream||!allowed(this.stream)||performance.now()>=this.expires){
+    const now=this.clock();
+    if(!this.stream||!allowed(this.stream)||!Number.isFinite(now)||
+       now<this.created||now>=this.expires||
+       (this.player&&this.player.srcObject!==this.stream)){
       this.cancel();return null;
     }
+    if(!this.ready())return null;
     const stream=this.stream;
     this.detach();return stream;
   }
   detach(){
     clearTimeout(this.timer);
+    if(this.frame!=null)this.player.cancelVideoFrameCallback(this.frame);
+    if(this.fallback)this.player.removeEventListener('playing',this.fallback);
+    if(this.paint!=null)cancelAnimationFrame(this.paint);
     this.track.onended=null;
     this.track.onmute=null;
-    this.stream=null;
+    this.player=null;this.stream=null;this.first=null;
   }
   cancel(){
     if(!this.stream)return;

@@ -36,10 +36,20 @@ async function api(action,body={},token,keepalive=false){
   const data=await response.json();if(!response.ok)throw new Error(data.error);return data;
 }
 function isCurrent(s){return session===s&&!s.closed;}
+function previewAction(s){
+  const draft=s.draft;
+  if(!draft||!isCurrent(s))return;
+  const ready=draft.ready()&&!document.hidden;
+  $('publish').disabled=!ready;
+  put('publish',t(ready?(draft.source==='demo'?'publishDemo':'publish'):
+    Number.isFinite(draft.first)?'checkDraft':'waitDraft'));
+}
 function clearPlayback(s){
   s.observer?.close();s.observer=null;
   for(const id of ['firstFrame','observedFrames','renderRate'])put(id,'');
-  $('qualityPanel').open=false;show('qualityPanel',false);show('quietNote',false);
+  $('qualityPanel').open=false;show('qualityPanel',false);show('playbackNote',false);
+  delete $('liveBadge').dataset.playback;
+  put('playbackNote','');put('liveBadge','');s.canMark=false;
   for(const attr of ['aria-label','role','tabindex'])$('frame').removeAttribute(attr);
 }
 function playback(s){
@@ -48,7 +58,25 @@ function playback(s){
   put('firstFrame',q?.firstMs==null?'—':q.firstMs+' ms');
   put('observedFrames',String(q?.observed??'—'));
   put('renderRate',q?.fps==null?'—':q.fps.toFixed(1)+' fps');
-  show('quietNote',!!q?.quiet);
+  const state=q?.state??'unknown';
+  const badge={waiting:'frameWait',missing:'frameMissing',quiet:'frameQuiet',unknown:'frameUnknown'};
+  const note={missing:'missingHint',quiet:'quiet',unknown:'unknownHint'};
+  $('liveBadge').dataset.playback=state;
+  put('liveBadge',t(badge[state]??(s.kind==='screen'?'screenOn':'demoOn')));
+  show('playbackNote',!!note[state]);put('playbackNote',note[state]?t(note[state]):'');
+  // A missing callback isn't a network diagnosis. Do not enable markers
+  // before the *current* player's media is ready.
+  const video=$('screen');
+  s.canMark=state==='playing'||state==='quiet'||
+    (state==='unknown'&&video.readyState>=2&&video.videoWidth>0&&!video.paused);
+  show('full',s.canMark&&!!document.fullscreenEnabled);
+  if(s.canMark){
+    $('frame').setAttribute('role','button');$('frame').tabIndex=0;
+    $('frame').setAttribute('aria-label',t('markCenter'));
+  }else{
+    for(const attr of ['aria-label','role','tabindex'])$('frame').removeAttribute(attr);
+  }
+  put('tip',s.canMark?t('noInput'):'');
 }
 function stopLocal(s,key='closed',remote=true){
   if(!isCurrent(s))return;
@@ -100,6 +128,7 @@ async function begin(role){
       put('ttl',time(remaining));put('liveTime',time(remaining));
       playback(s);
       if(s.draft){
+        previewAction(s);
         put('liveTime',time(s.draft.expires-performance.now()));
         $('liveTime').setAttribute('aria-label',t('draftLeft')+' '+$('liveTime').textContent);
       }
@@ -139,17 +168,15 @@ function render(s){
     if(s.draft)$('liveTime').setAttribute('aria-label',t('draftLeft')+' '+$('liveTime').textContent);
     else $('liveTime').removeAttribute('aria-label');
     show('qualityPanel',!host&&!!s.kind);
-    if(!host&&s.kind){
-      $('frame').setAttribute('role','button');$('frame').tabIndex=0;
-      $('frame').setAttribute('aria-label',t('markCenter'));
-    }
-    put('peerLive',v.peer);put('liveBadge',t(s.draft?'preview':s.kind==='screen'?'screenOn':s.kind==='demo'?'demoOn':'connected'));
+    put('peerLive',v.peer);
+    if(host||!s.kind)put('liveBadge',t(s.draft?'preview':s.kind==='screen'?'screenOn':s.kind==='demo'?'demoOn':'connected'));
     show('stop',host&&!!s.kind);show('share',host&&!s.kind&&!s.draft);show('demo',host&&!s.kind&&!s.draft);
     for(const id of ['publish','discard','draftWarning'])show(id,host&&!!s.draft);
-    if(s.draft)put('publish',t(s.draft.source==='demo'?'publishDemo':'publish'));
-    show('full',!host&&!!s.kind&&!!document.fullscreenEnabled);show('empty',!s.kind&&!s.draft);show('screen',!!(s.kind||s.draft));
+    if(s.draft)previewAction(s);
+    show('empty',!s.kind&&!s.draft);show('screen',!!(s.kind||s.draft));
     put('screenText',t(host?'hostReady':'guestReady'));
-    put('tip',s.kind?t(host?'marker':'noInput'):'');
+    if(!host&&s.kind)playback(s);
+    else{show('full',false);put('tip',s.kind?t('marker'):'');}
     $('share').disabled=$('demo').disabled=!!s.choosing;
     if(!s.introduced){s.introduced=true;line('ready','event');}
     return;
@@ -203,15 +230,21 @@ async function startSharing(kind){
       s.peer.clearMedia();s.draft=null;attachStream(null);notify('previewStopped');render(s);
     });
     attachStream(stream);
+    if(!s.draft.watch($('screen')))throw new Error('previewUnbound');
   }catch(e){
+    if(s.draft&&s.draft.stream===stream){s.draft.cancel();return;}
     release(stream);s.peer.clearMedia();
     if(isCurrent(s))notify(e?.message==='rejectedSurface'?'rejectedSurface':'chooseFailed');
   }finally{if(isCurrent(s)){s.choosing=false;render(s);}}
 }
 async function publishWindow(){
   const s=session;if(!s||!s.draft||s.choosing)return;
-  if(!allowed(s)||(s.draft.source==='screen'&&document.hidden)){s.draft.cancel();return;}
-  const source=s.draft.source;const stream=s.draft.take();s.draft=null;
+  if(!allowed(s)||document.hidden){s.draft.cancel();return;}
+  const draft=s.draft;
+  if(!draft.ready())return;
+  const source=draft.source;const stream=draft.take();
+  if(!stream)return;
+  s.draft=null;
   if(!stream||(source==='screen'&&!allowedWindow(stream))){release(stream);attachStream(null);render(s);return;}
   s.choosing=true;notify();render(s);
   try{
@@ -238,7 +271,7 @@ function drawMarker(s,m){
   s.markerTimer=setTimeout(()=>{if(isCurrent(s))show('marks',false);},1600);
 }
 function sendMark(e,center=false){
-  const s=session,v=$('screen');if(!s||s.role!=='helper'||!s.kind||!s.peer.visible)return;
+  const s=session,v=$('screen');if(!s||s.role!=='helper'||!s.kind||!s.peer.visible||!s.canMark)return;
   const box=v.getBoundingClientRect(),rect=videoRect(box.width,box.height,v.videoWidth,v.videoHeight);
   const m=pointerAt(rect,center?box.width/2:e.clientX-box.left,center?box.height/2:e.clientY-box.top);
   if(m&&s.peer.send({...m,epoch:s.peer.epoch}))drawMarker(s,m);
@@ -254,7 +287,9 @@ $('accept').onclick=()=>{if(!session||session.askedAccept)return;session.askedAc
 $('confirm').onclick=()=>{if(!session||session.askedConfirm||!session.security)return;session.askedConfirm=true;$('confirm').disabled=true;submitAction(session,'confirm');};
 $('cancel').onclick=$('end').onclick=()=>{if(session)stopLocal(session);};
 $('share').onclick=()=>startSharing('screen');$('demo').onclick=()=>startSharing('demo');
-$('publish').onclick=()=>void publishWindow();
+$('publish').onclick=e=>{
+  if(e.isTrusted&&e.detail<=1)void publishWindow();
+};
 $('discard').onclick=()=>session?.draft?.cancel();
 $('stop').onclick=()=>{if(session)stopSharing(session);};
 $('full').onclick=()=>{if(!document.fullscreenElement)void $('frame').requestFullscreen().catch(()=>notify('noFull'));};
@@ -266,7 +301,7 @@ $('chatForm').onsubmit=e=>{
 };
 document.addEventListener('visibilitychange',()=>{
   const s=session;if(!s||!document.hidden||s.role!=='host')return;
-  if(s.draft?.source==='screen')s.draft.cancel();
+  if(s.draft)s.draft.cancel();
   if(s.kind==='screen'||s.peer?.source?.getVideoTracks()[0]?.getSettings()?.displaySurface)stopSharing(s);
 });
 addEventListener('pagehide',()=>{if(session)stopLocal(session);});

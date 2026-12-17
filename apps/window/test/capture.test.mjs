@@ -16,14 +16,66 @@ test('full monitors, unknown sources and tracks carrying audio fail closed',()=>
     assert.ok(stream.getTracks().every(t=>t.readyState==='ended'));
   }
 });
-test('nothing sends while a preview is open and confirmation is one-shot',()=>{
+function playerFor(stream){
+  let presented;
+  return {
+    srcObject:stream,readyState:2,videoWidth:640,videoHeight:360,
+    paused:false,ended:false,error:null,
+    requestVideoFrameCallback(f){presented=f;return 0;},
+    cancelVideoFrameCallback(id){assert.equal(id,0);this.cancelled=true;},
+    present(){presented();}
+  };
+}
+
+test('only the rendered draft can be confirmed, once, after the review interval',()=>{
   for(const kind of ['window','browser']){
-    const stream=fake(kind);const track=stream.getTracks()[0];
-    const d=new PrivatePreview(stream,()=>assert.fail('not cancelled'));
-    assert.equal(d.stream,stream);assert.equal(track.readyState,'live');
+    let now=0;
+    const stream=fake(kind), track=stream.getTracks()[0];
+    const d=new PrivatePreview(stream,()=>assert.fail('not cancelled'),30000,()=>now);
+    const player=playerFor(stream);
+    assert.equal(d.take(),null);
+    assert.equal(d.watch(playerFor(fake())),false);
+    assert.ok(d.watch(player));
+    assert.equal(d.watch(player),false);
+    now=5000;assert.equal(d.take(),null);
+    player.present();
+    now=5999;assert.equal(d.take(),null);
+    assert.equal(track.readyState,'live');
+    now=6000;assert.ok(d.ready());
     assert.equal(d.take(),stream);assert.equal(d.take(),null);
     assert.equal(track.onended,null);assert.equal(track.onmute,null);
+    assert.ok(player.cancelled);player.present();assert.equal(d.ready(),false);
     release(stream);
+  }
+});
+
+test('missing frame, paused player or replaced source cannot be confirmed',()=>{
+  for(const update of [{paused:true},{ended:true},{error:{}},{readyState:1},{videoWidth:0},{videoHeight:0}]){
+    let now=0;
+    const stream=fake(),player=playerFor(stream);
+    const d=new PrivatePreview(stream,()=>{},30000,()=>now);
+    d.watch(player);Object.assign(player,update);player.present();
+    now=2000;assert.equal(d.ready(),false);assert.equal(d.take(),null);d.cancel();
+    assert.equal(stream.getTracks()[0].stops,1);
+  }
+  let now=0,cleared=false;
+  const stream=fake(),player=playerFor(stream);
+  const d=new PrivatePreview(stream,()=>cleared=true,30000,()=>now);
+  d.watch(player);player.present();now=1500;assert.ok(d.ready());
+  player.srcObject=fake();
+  assert.equal(d.take(),null);assert.ok(cleared);
+  assert.equal(stream.getTracks()[0].stops,1);
+  assert.equal(player.srcObject.getTracks()[0].readyState,'live');
+});
+
+test('a late frame, expiry or invalid clock never releases a stream to the peer',()=>{
+  for(const next of [30001,30020,0,NaN,Infinity]){
+    let now=1;
+    const stream=fake();const player=playerFor(stream);
+    const d=new PrivatePreview(stream,()=>{},30000,()=>now);
+    d.watch(player);now=29900;player.present();now=next;
+    assert.equal(d.take(),null);assert.equal(d.stream,null);
+    assert.equal(stream.getTracks()[0].stops,1);
   }
 });
 test('native stop, mute and user dismissal all release and clear exactly once',()=>{
@@ -64,5 +116,36 @@ test('old or unnumbered media events cannot cross a stopped view',()=>{
       assert.equal(readMessage(JSON.stringify({type:kind,x:0.5,y:0.25,epoch})),null);
     }
     assert.equal(readMessage(JSON.stringify({type:kind,x:0.5,y:0.25,epoch:3})).epoch,3);
+  }
+});
+
+test('legacy video fallback waits for playback, two paint turns and the same review time',()=>{
+  const previous=[globalThis.requestAnimationFrame,globalThis.cancelAnimationFrame];
+  let now=0,notify,next=0;
+  const pending=new Map();
+  globalThis.requestAnimationFrame=f=>{pending.set(++next,f);return next;};
+  globalThis.cancelAnimationFrame=id=>pending.delete(id);
+  const turn=()=>{const batch=[...pending.values()];pending.clear();for(const f of batch)f();};
+  try{
+    for(const cancelHalfway of [true,false]){
+      now=0;
+      const stream=fake(),player=playerFor(stream);
+      delete player.requestVideoFrameCallback;
+      player.paused=true;
+      player.addEventListener=(key,f)=>{assert.equal(key,'playing');notify=f;};
+      player.removeEventListener=(key,f)=>{assert.equal(key,'playing');assert.equal(f,notify);notify=null;};
+      const d=new PrivatePreview(stream,()=>{},30000,()=>now);
+      assert.ok(d.watch(player));assert.equal(pending.size,0);
+      player.paused=false;notify();turn();assert.equal(d.first,undefined);
+      if(cancelHalfway){
+        d.cancel();assert.equal(pending.size,0);assert.equal(notify,null);
+        continue;
+      }
+      turn();assert.equal(d.first,0);assert.equal(d.take(),null);
+      now=1000;assert.equal(d.take(),stream);assert.equal(notify,null);release(stream);
+    }
+  }finally{
+    const names=['requestAnimationFrame','cancelAnimationFrame'];
+    names.forEach((name,i)=>{if(previous[i]===undefined)delete globalThis[name];else globalThis[name]=previous[i];});
   }
 });

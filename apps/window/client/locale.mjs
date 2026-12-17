@@ -1,4 +1,12 @@
 const copy={
+  frameWait:['等待第一帧','Waiting for picture'],
+  frameMissing:['未观察到首帧','No first frame yet'],
+  frameQuiet:['画面暂无更新','No recent frames'],
+  frameUnknown:['无法统计画面','Frame timing unavailable'],
+  missingHint:['尚未观察到第一帧。请检查播放窗口是否可见，也可请对方停止后重新确认分享。','No frame observed yet. Check that this window is visible, or ask the sharer to stop and confirm a new share.'],
+  unknownHint:['浏览器未提供逐帧数据，请以实际看到的画面为准。','This browser does not report individual frames. Check the picture directly.'],
+  waitDraft:['正在准备本地预览…','Preparing preview…'],
+  checkDraft:['先核对预览，再确认','Review before sharing'],
   viewStats:['查看播放情况','Playback details'],firstFrame:['首帧等待','First frame wait'],
   observedFrames:['已观察到的帧','Observed frames'],renderRate:['最近帧率','Recent frame rate'],
   quiet:['最近几秒没有新画面。静态内容或页面在后台也可能出现这种情况。','No recent frames. A static view or a background tab can also cause this.'],

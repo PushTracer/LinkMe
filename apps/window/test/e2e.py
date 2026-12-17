@@ -116,14 +116,57 @@ def main():
             expect(host.locator('#draftWarning')).not_to_be_visible()
             host.locator('#demo').click()
             expect(host.locator('#publish')).to_be_visible()
+            expect(host.locator('#publish')).to_be_disabled()
+            # A second press while loading must not publish anything.
+            host.locator('#publish').evaluate('button => button.click()')
             frame_ready(host,True)
+            expect(host.locator('#publish')).to_be_enabled()
+            host.locator('#publish').evaluate('button => button.click()')
+            expect(host.locator('#discard')).to_be_visible()
+            print('LOCAL_REVIEW_BEFORE_CONFIRM_OK',flush=True)
             expect(viewer.locator('#screen')).not_to_be_visible()
             assert viewer.evaluate("() => !document.querySelector('#screen').srcObject")
             host.locator('#discard').click()
             assert host.evaluate("() => !document.querySelector('#screen').srcObject")
             expect(viewer.locator('#screen')).not_to_be_visible()
+            # Suppress only observation of the first frame on this test player.
+            # We do not change connectivity or claim a network failure.
+            player=viewer.locator('#screen')
+            player.evaluate("""v => {
+              v.requestVideoFrameCallback = callback => {v.heldFrame=callback;return -1;};
+              v.cancelVideoFrameCallback = () => {v.heldFrame=null;};
+            }""")
             host.locator('#demo').click()
+            expect(host.locator('#publish')).to_be_disabled()
             host.locator('#publish').click()
+            badge=viewer.locator('#liveBadge')
+            note=viewer.locator('#playbackNote')
+            expect(badge).to_have_attribute('data-playback','waiting')
+            expect(badge).to_have_text('等待第一帧')
+            assert viewer.locator('#frame').get_attribute('role') is None
+            expect(viewer.locator('#full')).not_to_be_visible()
+            expect(badge).to_have_attribute('data-playback','missing',timeout=7500)
+            expect(note).to_be_visible()
+            expect(note).to_contain_text('尚未观察到第一帧')
+            assert viewer.locator('#firstFrame').text_content()=='—'
+            assert viewer.locator('#observedFrames').text_content()=='0'
+            assert viewer.locator('#qualityPanel').get_attribute('open') is None
+            viewer.locator('#lang').click()
+            expect(badge).to_have_text('No first frame yet')
+            expect(note).to_contain_text('No frame observed yet.')
+            viewer.set_viewport_size({'width':320,'height':800})
+            no_overflow(viewer)
+            snap(viewer,'02-missing-observation')
+            viewer.set_viewport_size({'width':410,'height':850})
+            viewer.locator('#lang').click()
+            player.evaluate("""v => {
+              const callback=v.heldFrame;
+              delete v.requestVideoFrameCallback; delete v.cancelVideoFrameCallback; delete v.heldFrame;
+              v.requestVideoFrameCallback(callback);
+            }""")
+            expect(badge).to_have_attribute('data-playback','playing',timeout=6000)
+            expect(note).not_to_be_visible()
+            print('NO_FIRST_FRAME_OBSERVATION_AND_RECOVERY_OK',flush=True)
             frame_ready(host,True);frame_ready(viewer)
             expect(host.locator('#qualityPanel')).not_to_be_visible()
             expect(viewer.locator('#qualityPanel')).to_be_visible()
@@ -154,6 +197,15 @@ def main():
             expect(viewer.locator('#messages .event').first).to_have_text('双方已确认 · 仅本次有效')
             print('LOCAL_RENDER_STATS_AND_KEYBOARD_MARKS_OK',flush=True)
             print('PRIVATE_PREVIEW_AND_DISCARD_OK',flush=True)
+            # Pausing this synthetic player exercises a real gap in rendering.
+            player.evaluate("v => v.pause()")
+            expect(badge).to_have_attribute('data-playback','quiet',timeout=7500)
+            expect(note).to_be_visible()
+            expect(note).to_contain_text('静态内容')
+            player.evaluate("v => v.play()")
+            expect(badge).to_have_attribute('data-playback','playing',timeout=6000)
+            expect(note).not_to_be_visible()
+            print('STALE_PICTURE_AND_RESUME_OK',flush=True)
             malicious='<sample>text only</sample>'
             viewer.locator('#chat').fill(malicious)
             viewer.locator('#send').click()
@@ -173,8 +225,23 @@ def main():
             assert viewer.locator('#qualityPanel').get_attribute('open') is None
             for metric in ('firstFrame','observedFrames','renderRate'):
                 assert viewer.locator('#'+metric).text_content()==''
+            assert badge.get_attribute('data-playback') is None
+            assert note.text_content()==''
             print('RECEIVER_STATS_REVOKED_OK',flush=True)
+            # A browser with no per-frame API must not claim live or missing.
+            player.evaluate("v => {v.requestVideoFrameCallback=undefined;}")
             host.locator('#demo').click();host.locator('#publish').click();frame_ready(viewer)
+            expect(badge).to_have_attribute('data-playback','unknown')
+            expect(note).to_contain_text('未提供逐帧数据')
+            assert viewer.locator('#observedFrames').text_content()=='—'
+            player.evaluate("v => {delete v.requestVideoFrameCallback;}")
+            host.locator('#stop').click()
+            expect(viewer.locator('#screen')).not_to_be_visible()
+            host.locator('#demo').click();host.locator('#publish').click();frame_ready(viewer)
+            expect(badge).to_have_attribute('data-playback','playing')
+            expect(note).not_to_be_visible()
+            assert int(viewer.locator('#firstFrame').text_content().split()[0]) < 4000
+            print('UNSUPPORTED_AND_RESTART_FRAME_STATE_OK',flush=True)
             host.locator('#end').click()
             for pg in host,viewer:
                 expect(pg.locator('#landing')).to_be_visible()
