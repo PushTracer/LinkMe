@@ -37,6 +37,7 @@ def main():
         run("cargo", "build", "--locked", *net, "-p", "linkme-session", "--features", "jni-check")
         run("javac", "-d", str(out),
             "apps/android/attended/src/main/java/com/linkme/attended/Gate.java",
+            "apps/android/attended/src/main/java/com/linkme/attended/ChartMark.java",
             "test-v2/SessionChecks.java")
         run("java", "-cp", str(out), "com.linkme.attended.SessionChecks", str(out / "debug" / "liblinkme_session.so"))
     print("LINKME_CHECK_OK")

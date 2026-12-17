@@ -151,6 +151,14 @@ final class Gate implements AutoCloseable {
         return latest;
     }
 
+    Snapshot previewHidden(Snapshot drawn, long now) {
+        tick(now);
+        // Scrolling away before the review interval finishes cancels that
+        // interval. Once reviewed, large-font users may scroll to the button.
+        if (fresh(drawn) && latest.previewing() && !latest.canConfirm) reviewAt = 0;
+        return latest;
+    }
+
     Snapshot confirm(Snapshot drawn, long now) {
         tick(now);
         if (!fresh(drawn) || !latest.previewing() || !drawn.previewing()

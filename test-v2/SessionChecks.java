@@ -184,8 +184,62 @@ public final class SessionChecks {
         }
         System.out.println("ANDROID_EXAMPLE_AND_REVIEW_OK");
     }
+    private void phase(ChartMark m, ChartMark.Phase p) {
+        if (m.phase != p) throw new AssertionError("Expected " + p + ", got " + m.phase);
+    }
+    private void marks() {
+        ChartMark none = ChartMark.EMPTY;
+        try (Gate g = new Gate()) {
+            Gate.Snapshot draft = g.preview(verified(g, 0), 10);
+            phase(none.toggle(draft, draft, 20), ChartMark.Phase.CLEAR);
+            phase(none.tap(draft, draft, 20, 500, 500), ChartMark.Phase.CLEAR);
+            g.previewDisplayed(draft, 50);
+            g.previewHidden(draft, 1049);
+            if (g.tick(1100).canConfirm) throw new AssertionError("Hidden preview completed a review");
+            g.previewDisplayed(draft, 1200);
+            if (g.tick(2199).canConfirm) throw new AssertionError("Non-contiguous review");
+            Gate.Snapshot ready = g.tick(2200);
+            if (!g.previewHidden(ready, 2201).canConfirm) throw new AssertionError("Cannot scroll to confirm");
+            Gate.Snapshot live = g.confirm(ready, 2202);
+            if (!live.viewerVisible()) throw new AssertionError("No chart");
+            ChartMark point = none.tap(live, live, 2250, 500, 240);
+            phase(point.at(live, 3849), ChartMark.Phase.POINT);
+            phase(point.at(live, 3850), ChartMark.Phase.CLEAR);
+            ChartMark started = point.toggle(live, live, 2300);
+            phase(started, ChartMark.Phase.FIRST);
+            phase(started.tap(live, live, 2301, -1, 390), ChartMark.Phase.FIRST);
+            ChartMark corner = started.tap(live, live, 2400, 820, 760);
+            phase(corner, ChartMark.Phase.SECOND);
+            phase(corner.tap(live, live, 2410, 1001, 450), ChartMark.Phase.SECOND);
+            phase(corner.tap(live, live, 2410, 801, 450), ChartMark.Phase.TOO_SMALL);
+            phase(corner.tap(live, live, 2410, 800, 740), ChartMark.Phase.OUTLINE);
+            phase(corner.at(live, 2399), ChartMark.Phase.CLEAR);
+            phase(corner.toggle(live, live, 2500), ChartMark.Phase.CLEAR);
+            phase(corner.tap(live, live, 22300, 180, 240), ChartMark.Phase.CLEAR);
+            ChartMark box = corner.tap(live, live, 2500, 180, 240);
+            if (box.x != 180 || box.y != 240 || box.right != 820 || box.bottom != 760)
+                throw new AssertionError("Reverse selection");
+            phase(box.at(live, 6499), ChartMark.Phase.OUTLINE);
+            phase(box.at(live, 6500), ChartMark.Phase.CLEAR);
+            Gate.Snapshot paused = g.action(live, Gate.HOST, Gate.PAUSE, 2501);
+            phase(box.at(paused, 2501), ChartMark.Phase.CLEAR);
+            phase(corner.at(paused, 2501), ChartMark.Phase.CLEAR);
+            Gate.Snapshot replacement = g.preview(paused, 2502);
+            g.previewDisplayed(replacement, 2503);
+            Gate.Snapshot next = g.confirm(g.tick(3503), 3504);
+            phase(corner.tap(live, next, 3505, 100, 100), ChartMark.Phase.CLEAR);
+            phase(none.tap(live, next, 3505, 100, 100), ChartMark.Phase.CLEAR);
+            phase(box.at(next, 3505), ChartMark.Phase.CLEAR);
+            Gate.Snapshot end = g.tick(1800000);
+            ChartMark late = none.toggle(end, end, 1800000);
+            phase(late.at(end, 1800003), ChartMark.Phase.FIRST);
+            phase(late.at(end, 1800004), ChartMark.Phase.CLEAR);
+            phase(late.at(g.background(1800002), 1800002), ChartMark.Phase.CLEAR);
+        }
+        System.out.println("ANDROID_LOCAL_MARKS_AND_CONTINUOUS_REVIEW_OK");
+    }
     private void run() {
-        lifecycle();presenter();drafts();rehearsal();
+        lifecycle();presenter();drafts();rehearsal();marks();
         int state=0;
         state=expect(step(state,0,0),1);
         state=expect(step(state,1,1),2);

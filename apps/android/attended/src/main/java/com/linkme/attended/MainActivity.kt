@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.boundsInWindow
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlin.math.sin
+import kotlin.math.roundToInt
 
 private val panel = Color(0xFF103D36)
 private val mint = Color(0xFFBAF79B)
@@ -56,22 +58,45 @@ private class Rehearsal {
     var current by mutableStateOf(gate.snapshot())
         private set
 
+    var mark by mutableStateOf(ChartMark.EMPTY)
+        private set
+
     fun step(view: Gate.Snapshot, role: Int, event: Int) {
-        current = gate.action(view, role, event, SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        current = gate.action(view, role, event, now)
+        mark = mark.at(current, now)
+    }
+
+    fun box(view: Gate.Snapshot, shown: ChartMark) {
+        val now = SystemClock.elapsedRealtime()
+        current = gate.tick(now)
+        if (shown === mark) mark = mark.toggle(view, current, now)
+    }
+
+    fun tap(view: Gate.Snapshot, shown: ChartMark, x: Int, y: Int) {
+        val now = SystemClock.elapsedRealtime()
+        current = gate.tick(now)
+        if (shown === mark) mark = mark.tap(view, current, now, x, y)
     }
     fun practice(view: Gate.Snapshot) { current = gate.practiceMismatch(view, SystemClock.elapsedRealtime()) }
     fun displayed(view: Gate.Snapshot) { current = gate.previewDisplayed(view, SystemClock.elapsedRealtime()) }
+    fun hidden(view: Gate.Snapshot) { current = gate.previewHidden(view, SystemClock.elapsedRealtime()) }
     fun reset(view: Gate.Snapshot) { current = gate.reset(view.generation) }
     fun preview(view: Gate.Snapshot) { current = gate.preview(view, SystemClock.elapsedRealtime()) }
     fun cancel(view: Gate.Snapshot) { current = gate.cancel(view, SystemClock.elapsedRealtime()) }
     fun confirm(view: Gate.Snapshot) { current = gate.confirm(view, SystemClock.elapsedRealtime()) }
     fun tick() {
-        val next = gate.tick(SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        val next = gate.tick(now)
+        mark = mark.at(next, now)
         if (next.viewEpoch != current.viewEpoch || next.canConfirm != current.canConfirm
             || seconds(next.remaining) != seconds(current.remaining)
             || seconds(next.previewRemaining) != seconds(current.previewRemaining)) current = next
     }
-    fun background() { current = gate.background(SystemClock.elapsedRealtime()) }
+    fun background() {
+        mark = ChartMark.EMPTY
+        current = gate.background(SystemClock.elapsedRealtime())
+    }
     fun dispose() { gate.close() }
 }
 
@@ -255,11 +280,30 @@ private class Copy(private val en: Boolean) {
         }
         if (view.previewing() || view.viewerVisible()) {
             key(view.generation, view.viewEpoch) {
-                Sample(text, view.viewerVisible()) { m.displayed(view) }
+                Sample(m, view, text)
             }
-            Text(if (view.viewerVisible()) text("观看者可见 · 仅能标记", "Viewer sees chart · Marks only")
-                else text("观看者不可见 · 到时关闭预览", "Hidden from viewer · Auto-discard"),
-                color = Color(0xFFC5E4D9), fontSize = 13.sp, lineHeight = 18.sp)
+            if (view.viewerVisible()) {
+                val mark = m.mark
+                val instructions = when (mark.phase) {
+                    ChartMark.Phase.FIRST -> text("点选第一个角，20 秒内完成", "Choose the first corner. Finish within 20 seconds.")
+                    ChartMark.Phase.SECOND -> text("已选一个角，再点对角", "Choose the opposite corner")
+                    ChartMark.Phase.TOO_SMALL -> text("区域过小，再选远些的对角", "Too small. Choose a farther corner.")
+                    ChartMark.Phase.OUTLINE -> text("区域已标出，4 秒后消失", "Highlighted for 4 seconds")
+                    else -> text("观看者可见 · 仅能标记", "Viewer sees chart · Marks only")
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(instructions, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = Color(0xFFC5E4D9), fontSize = 13.sp, lineHeight = 18.sp)
+                    TextButton({ m.box(view, mark) }, Modifier.heightIn(min = 48.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = mint)) {
+                        Text(if (mark.drafting()) text("取消框选", "Cancel") else text("临时框选", "Highlight"))
+                    }
+                }
+            } else {
+                Text(text("观看者不可见 · 到时关闭预览", "Hidden from viewer · Auto-discard"),
+                    color = Color(0xFFC5E4D9), fontSize = 13.sp, lineHeight = 18.sp)
+            }
         } else if (view.state in 3..5 && view.example != null) {
             val sample = view.example
             Text(text("分享者    ", "Sharer    ") + sample.sharer, color = Color.White, fontSize = 18.sp)
@@ -274,7 +318,9 @@ private class Copy(private val en: Boolean) {
     }
 }
 
-@Composable private fun Sample(text: Copy, interactive: Boolean, onDisplayed: () -> Unit) {
+@Composable private fun Sample(m: Rehearsal, view: Gate.Snapshot, text: Copy) {
+    val interactive = view.viewerVisible()
+    val mark = if (interactive) m.mark else ChartMark.EMPTY
     var inView by remember { mutableStateOf(false) }
     LaunchedEffect(inView, interactive) {
         if (!interactive && inView) {
@@ -282,22 +328,17 @@ private class Copy(private val en: Boolean) {
             // the review interval. The gate separately checks its generation.
             withFrameNanos { }
             withFrameNanos { }
-            onDisplayed()
+            m.displayed(view)
+        } else if (!interactive) {
+            m.hidden(view)
         }
     }
-    var point by remember { mutableStateOf<Offset?>(null) }
-    var serial by remember { mutableIntStateOf(0) }
-    fun mark(location: Offset) { point = location; serial++ }
-    LaunchedEffect(serial) {
-        if (point != null) {
-            delay(1600)
-            point = null
-        }
-    }
-    val marker = if (interactive) Modifier.pointerInput(Unit) {
+    val marker = if (interactive) Modifier.pointerInput(mark) {
         detectTapGestures { at ->
-            if (size.width > 0 && size.height > 0) {
-                mark(Offset((at.x / size.width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f)))
+            if (size.width > 0 && size.height > 0 && at.x in 0f..size.width.toFloat()
+                    && at.y in 0f..size.height.toFloat()) {
+                m.tap(view, mark, (1000f * at.x / size.width).roundToInt(),
+                    (1000f * at.y / size.height).roundToInt())
             }
         }
     } else Modifier
@@ -310,7 +351,19 @@ private class Copy(private val en: Boolean) {
         .semantics {
             contentDescription = text("合成折线图，仅限本次预演", "Synthetic chart for this rehearsal")
             if (interactive) {
-                onClick(label = text("临时标记中心", "Mark center briefly")) { mark(Offset(0.5f, 0.5f)); true }
+                val action = when {
+                    mark.phase == ChartMark.Phase.FIRST -> text("选取左上角", "Select upper-left corner")
+                    mark.drafting() -> text("选择对角完成框选", "Choose opposite corner")
+                    else -> text("临时标记中心", "Mark center briefly")
+                }
+                onClick(label = action) {
+                    when {
+                        mark.phase == ChartMark.Phase.FIRST -> m.tap(view, mark, 250, 250)
+                        mark.drafting() -> m.tap(view, mark, if (mark.x < 500) 750 else 250, if (mark.y < 500) 750 else 250)
+                        else -> m.tap(view, mark, 500, 500)
+                    }
+                    true
+                }
             }
         }.then(marker)) {
         for (i in 1..3) {
@@ -328,10 +381,17 @@ private class Copy(private val en: Boolean) {
             }
             drawPath(curve, color, style = Stroke(width = 2.5.dp.toPx()))
         }
-        point?.let { p ->
-            val center = Offset(size.width * p.x, size.height * p.y)
-            drawCircle(panel, 12.dp.toPx(), center, style = Stroke(width = 6.dp.toPx()))
-            drawCircle(Color.White, 12.dp.toPx(), center, style = Stroke(width = 3.dp.toPx()))
+        val origin = Offset(size.width * mark.x / 1000f, size.height * mark.y / 1000f)
+        if (mark.phase == ChartMark.Phase.OUTLINE) {
+            val area = Size(size.width * (mark.right - mark.x) / 1000f,
+                size.height * (mark.bottom - mark.y) / 1000f)
+            drawRect(panel, origin, area, style = Stroke(width = 5.dp.toPx()))
+            drawRect(mint, origin, area, style = Stroke(width = 2.dp.toPx()))
+        } else if (mark.phase == ChartMark.Phase.POINT || mark.phase == ChartMark.Phase.SECOND ||
+                mark.phase == ChartMark.Phase.TOO_SMALL) {
+            val ink = if (mark.drafting()) Color(0xFFFFDA8B) else Color.White
+            drawCircle(panel, 11.dp.toPx(), origin, style = Stroke(width = 6.dp.toPx()))
+            drawCircle(ink, 11.dp.toPx(), origin, style = Stroke(width = 3.dp.toPx()))
         }
     }
 }
