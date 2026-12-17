@@ -55,6 +55,8 @@ const copy={
   missingHint:['尚未观察到第一帧。请检查播放窗口是否可见，也可请对方停止后重新确认分享。','No frame observed yet. Check that this window is visible, or ask the sharer to stop and confirm a new share.'],
   unknownHint:['浏览器未提供逐帧数据，请以实际看到的画面为准。','This browser does not report individual frames. Check the picture directly.'],
   waitDraft:['正在准备本地预览…','Preparing preview…'],
+  jumpDraft:['查看预览','Show preview'],
+  findDraft:['请先查看预览','View preview first'],
   checkDraft:['先核对预览，再确认','Review before sharing'],
   viewStats:['查看播放情况','Playback details'],firstFrame:['首帧等待','First frame wait'],
   observedFrames:['已观察到的帧','Observed frames'],renderRate:['最近帧率','Recent frame rate'],

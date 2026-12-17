@@ -38,6 +38,21 @@ function completeIce(pc){
     pc.addEventListener('icegatheringstatechange',test);
   });
 }
+// A MediaStream is mutable. Consent belongs to the reviewed track and
+// surface class, not to whatever happens to be in that container later.
+export function sameSource(stream,track,surface){
+  const tracks=stream?.getTracks()??[];
+  return tracks.length===1&&!!track&&tracks[0]===track&&
+    track.kind==='video'&&track.enabled!==false&&track.readyState==='live'&&
+    track.getSettings?.().displaySurface===surface;
+}
+export function stopSource(stream,original){
+  const tracks=new Set(stream?.getTracks()??[]);
+  if(original)tracks.add(original);
+  for(const track of tracks){
+    track.onended=null;track.onmute=null;track.stop();
+  }
+}
 export class Peer {
   constructor(role,handlers) {
     this.role=role;this.handlers=handlers;this.epoch=0;this.visible=false;
@@ -114,9 +129,13 @@ export class Peer {
       this.channel.send(JSON.stringify(payload));return true;
     }catch{return false;}
   }
+  sourceBound(){
+    return sameSource(this.source,this.sourceTrack,this.sourceSurface);
+  }
   clearMedia(){
-    const stream=this.source;this.source=null;
-    if(stream)for(const t of stream.getTracks()){t.onended=null;t.onmute=null;t.stop();}
+    const stream=this.source,track=this.sourceTrack;
+    this.source=null;this.sourceTrack=null;this.sourceSurface=null;
+    stopSource(stream,track);
     if(this.cancelDemo)this.cancelDemo();
     this.cancelDemo=null;
   }
@@ -125,12 +144,13 @@ export class Peer {
     const [track]=stream.getVideoTracks();
     if(!track||stream.getTracks().length!==1){stream.getTracks().forEach(t=>t.stop());throw new Error('track');}
     if("contentHint" in track)track.contentHint="detail";
-    this.source=stream;
+    this.source=stream;this.sourceTrack=track;
+    this.sourceSurface=track.getSettings?.().displaySurface;
     track.onended=()=>this.handlers.stopped();
     if(kind==='screen')track.onmute=()=>this.handlers.stopped();
     try{
       await this.sender.replaceTrack(track);
-      if(this.closed||this.source!==stream||track.readyState!=='live')throw new Error('ended');
+      if(this.closed||this.source!==stream||!this.sourceBound())throw new Error('ended');
       if(!this.send({type:kind,epoch:++this.epoch}))throw new Error('ended');
       this.visible=true;
     }catch(e){this.clearMedia();throw e;}

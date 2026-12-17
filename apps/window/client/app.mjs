@@ -100,8 +100,9 @@ function updateClocks(s,grant){
 const heartbeat=setInterval(()=>{
   const s=session;
   if(s&&stillOpen(s)){
-    if(s.kind==='screen'&&!allowedWindow(s.peer?.source))stopSharing(s);
-    if(s.draft?.source==='screen'&&!allowedWindow(s.draft.stream))s.draft.cancel();
+    if(s.role==='host'&&s.kind&&(!s.peer.sourceBound()||
+       (s.kind==='screen'&&!allowedWindow(s.peer.source))))stopSharing(s);
+    if(s.draft&&!s.draft.bound())s.draft.cancel();
     if(!isCurrent(s))return;
     updateClocks(s,s.lease.read());
     playback(s);
@@ -143,7 +144,7 @@ function previewAction(s){
   const ready=draft.ready()&&!document.hidden;
   $('publish').disabled=!ready;
   put('publish',t(ready?(draft.source==='demo'?'publishDemo':'publish'):
-    Number.isFinite(draft.first)?'checkDraft':'waitDraft'));
+    !Number.isFinite(draft.first)?'waitDraft':draft.reviewFrom==null?'findDraft':'checkDraft'));
 }
 function clearPlayback(s){
   resetBox(s);show('boxMode',false);
@@ -321,7 +322,7 @@ function render(s){
     show('stop',host&&!!s.kind);
     show('share',host&&support.picker&&!s.kind&&!s.draft);
     show('demo',host&&support.demo&&!s.kind&&!s.draft);
-    for(const id of ['publish','discard','draftWarning'])show(id,host&&!!s.draft);
+    for(const id of ['publish','discard','draftWarning','jumpDraft'])show(id,host&&!!s.draft);
     if(s.draft)previewAction(s);
     show('empty',!s.kind&&!s.draft);show('screen',!!(s.kind||s.draft));
     put('screenText',t(host?hostHint(support):'guestReady'));
@@ -552,6 +553,11 @@ $('publish').onclick=e=>{
   if(e.isTrusted&&e.detail<=1)void publishWindow();
 };
 $('discard').onclick=()=>session?.draft?.cancel();
+$('jumpDraft').onclick=()=>{
+  if(!session?.draft||document.hidden)return;
+  $('draftWarning').focus({preventScroll:true});
+  $('screen').scrollIntoView({block:'center',inline:'nearest'});
+};
 $('stop').onclick=()=>{if(session)stopSharing(session);};
 $('full').onclick=()=>{if(!document.fullscreenElement)void $('frame').requestFullscreen().catch(()=>notify('noFull'));};
 $('chatForm').onsubmit=e=>{

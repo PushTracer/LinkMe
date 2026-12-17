@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {PrivatePreview,allowedWindow,release} from '../client/capture.mjs';
-import {readMessage,pointerAt,videoRect,shortCode} from '../client/peer.mjs';
+import {PrivatePreview,allowedWindow,release,previewInView} from '../client/capture.mjs';
+import {Peer,readMessage,pointerAt,videoRect,shortCode} from '../client/peer.mjs';
 
 function fake(surface='window',audio=false){
   const make=kind=>({kind,readyState:'live',muted:false,getSettings(){return {displaySurface:surface};},
@@ -20,10 +20,13 @@ function playerFor(stream){
   let presented;
   return {
     srcObject:stream,readyState:2,videoWidth:640,videoHeight:360,
-    paused:false,ended:false,error:null,
+    paused:false,ended:false,error:null,isConnected:true,
+    ownerDocument:{hidden:false,defaultView:{innerWidth:640,innerHeight:360},
+      elementFromPoint(){return this.target;}},
+    getBoundingClientRect(){return {left:0,top:0,width:640,height:360};},
     requestVideoFrameCallback(f){presented=f;return 0;},
     cancelVideoFrameCallback(id){assert.equal(id,0);this.cancelled=true;},
-    present(){presented();}
+    present(){this.ownerDocument.target=this;presented();}
   };
 }
 
@@ -130,6 +133,7 @@ test('legacy video fallback waits for playback, two paint turns and the same rev
     for(const cancelHalfway of [true,false]){
       now=0;
       const stream=fake(),player=playerFor(stream);
+      player.ownerDocument.target=player;
       delete player.requestVideoFrameCallback;
       player.paused=true;
       player.addEventListener=(key,f)=>{assert.equal(key,'playing');notify=f;};
@@ -148,4 +152,86 @@ test('legacy video fallback waits for playback, two paint turns and the same rev
     const names=['requestAnimationFrame','cancelAnimationFrame'];
     names.forEach((name,i)=>{if(previous[i]===undefined)delete globalThis[name];else globalThis[name]=previous[i];});
   }
+});
+
+
+test('preview visibility measures the image center, occlusion and zoom, not the bars',()=>{
+  const player=playerFor(fake()),doc=player.ownerDocument,win=doc.defaultView;
+  assert.equal(previewInView(player),false);
+  doc.target=player;assert.equal(previewInView(player),true);
+  player.getBoundingClientRect=()=>({left:0,top:0,width:640,height:800});
+  win.innerHeight=380;assert.equal(previewInView(player),false);
+  win.innerHeight=800;assert.equal(previewInView(player),true);
+  win.visualViewport={width:640,height:200,offsetLeft:0,offsetTop:330};
+  assert.equal(previewInView(player),true);
+  win.visualViewport.offsetTop=490;assert.equal(previewInView(player),false);
+  win.visualViewport.offsetTop=NaN;assert.equal(previewInView(player),false);
+  delete win.visualViewport;
+  for(const flag of ['hidden','isConnected']){
+    player[flag]=flag==='hidden';assert.equal(previewInView(player),false);
+    player[flag]=!player[flag];
+  }
+  doc.hidden=true;assert.equal(previewInView(player),false);
+});
+
+test('scrolling or pausing before one continuous second resets review, not the deadline',()=>{
+  for(const reason of ['scroll','sticky','pause']){
+    let now=0;
+    const stream=fake(),player=playerFor(stream),doc=player.ownerDocument;
+    const d=new PrivatePreview(stream,()=>{},30000,()=>now);
+    d.watch(player);player.present();
+    now=750;assert.equal(d.ready(),false);
+    if(reason==='scroll')doc.defaultView.innerHeight=120;
+    if(reason==='sticky')doc.target=null;
+    if(reason==='pause')player.paused=true;
+    now=2200;assert.equal(d.take(),null);assert.equal(d.reviewFrom,null);
+    player.paused=false;doc.target=player;doc.defaultView.innerHeight=360;
+    now=2800;assert.equal(d.ready(),false);
+    now=3799;assert.equal(d.take(),null);now=3800;assert.ok(d.ready());
+    doc.target=null;assert.equal(d.expires,30000);assert.equal(d.take(),stream);
+    release(stream);
+  }
+});
+
+test('paint gaps do not complete review, stale callbacks cannot retain a source',()=>{
+  let now=0,scheduled=null;
+  const stream=fake(),player=playerFor(stream),win=player.ownerDocument.defaultView;
+  win.requestAnimationFrame=f=>{scheduled=f;return 0;};
+  win.cancelAnimationFrame=id=>{assert.equal(id,0);scheduled=null;};
+  const d=new PrivatePreview(stream,()=>{},30000,()=>now);
+  d.watch(player);player.present();
+  now=1100;scheduled();assert.equal(d.ready(),false);
+  now=1250;scheduled();assert.equal(d.ready(),false);
+  const delayed=scheduled;d.cancel();assert.equal(scheduled,null);
+  delayed();assert.equal(scheduled,null);
+  assert.equal(d.take(),null);assert.equal(stream.getTracks()[0].stops,1);
+});
+
+test('a draft cannot transfer consent to another track or surface class',()=>{
+  for(const reason of ['replace','class','extra','disabled']){
+    let now=0,closed=0;
+    const stream=fake(),player=playerFor(stream),tracks=stream.getTracks();
+    const previous=tracks[0],replacement=fake().getTracks()[0];
+    const d=new PrivatePreview(stream,()=>closed++,30000,()=>now);
+    d.watch(player);player.present();now=1200;assert.ok(d.ready());
+    if(reason==='replace')tracks[0]=replacement;
+    if(reason==='extra')tracks.push(replacement);
+    if(reason==='class')previous.getSettings=()=>({displaySurface:'browser'});
+    if(reason==='disabled')previous.enabled=false;
+    assert.equal(d.ready(),false);assert.equal(d.take(),null);
+    assert.equal(previous.stops,1);assert.equal(closed,1);
+    if(tracks.includes(replacement))assert.equal(replacement.stops,1);
+  }
+});
+
+test('stopping a changed stream also ends the originally transmitted track',()=>{
+  const peer=Object.create(Peer.prototype),stream=fake();
+  const [original]=stream.getTracks(),[other]=fake().getTracks();
+  Object.assign(peer,{source:stream,sourceTrack:original,sourceSurface:'window'});
+  assert.ok(peer.sourceBound());
+  stream.getTracks()[0]=other;
+  assert.equal(peer.sourceBound(),false);
+  peer.clearMedia();peer.clearMedia();
+  assert.equal(original.stops,1);assert.equal(other.stops,1);
+  assert.equal(peer.source,null);assert.equal(peer.sourceTrack,null);
 });
