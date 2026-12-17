@@ -1,0 +1,16 @@
+[package]
+name = "linkme-local"
+version = "2.0.0-alpha.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+linkme-session = { path = "../linkme-session" }
+anyhow.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+rcgen.workspace = true
+blake3.workspace = true
+rand.workspace = true

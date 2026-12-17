@@ -1,0 +1,17 @@
+target/
+build/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+jniLibs/
+*.jks
+*.keystore
+*.key
+*.pem
+*.log
+*.apk
+*.exe
+*.so
+*.pdb
+__pycache__/
