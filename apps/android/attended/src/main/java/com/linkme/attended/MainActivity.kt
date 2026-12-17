@@ -21,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -56,13 +59,16 @@ private class Rehearsal {
     fun step(view: Gate.Snapshot, role: Int, event: Int) {
         current = gate.action(view, role, event, SystemClock.elapsedRealtime())
     }
+    fun practice(view: Gate.Snapshot) { current = gate.practiceMismatch(view, SystemClock.elapsedRealtime()) }
+    fun displayed(view: Gate.Snapshot) { current = gate.previewDisplayed(view, SystemClock.elapsedRealtime()) }
     fun reset(view: Gate.Snapshot) { current = gate.reset(view.generation) }
     fun preview(view: Gate.Snapshot) { current = gate.preview(view, SystemClock.elapsedRealtime()) }
     fun cancel(view: Gate.Snapshot) { current = gate.cancel(view, SystemClock.elapsedRealtime()) }
     fun confirm(view: Gate.Snapshot) { current = gate.confirm(view, SystemClock.elapsedRealtime()) }
     fun tick() {
         val next = gate.tick(SystemClock.elapsedRealtime())
-        if (next.viewEpoch != current.viewEpoch || seconds(next.remaining) != seconds(current.remaining)
+        if (next.viewEpoch != current.viewEpoch || next.canConfirm != current.canConfirm
+            || seconds(next.remaining) != seconds(current.remaining)
             || seconds(next.previewRemaining) != seconds(current.previewRemaining)) current = next
     }
     fun background() { current = gate.background(SystemClock.elapsedRealtime()) }
@@ -122,6 +128,7 @@ private class Copy(private val en: Boolean) {
         4, 5 -> this("只有一方确认时，仍不能展示测试图。", "One confirmation is not enough to share a view.")
         6 -> this("先看本地预览。确认展示前，观看者看不到图像。", "Review the sample privately. The viewer sees nothing until you confirm.")
         7 -> this("轻点图上任意位置做临时标记。停止展示会清除标记。", "Tap the chart to leave a brief mark. Stopping clears it.")
+        11 -> this("只要有一位数字不同就不要继续。此次演练已断开，没有展示画面。", "Stop if even one digit differs. This exercise ended without sharing a picture.")
         else -> this("本次授权不可恢复。重新开始需要双方再次核对。", "This authorization cannot resume. A new session requires both parties to confirm again.")
     }
 }
@@ -131,6 +138,19 @@ private class Copy(private val en: Boolean) {
     var english by rememberSaveable { mutableStateOf(Locale.getDefault().language != "zh") }
     val text = remember(english) { Copy(english) }
     val colors = MaterialTheme.colorScheme
+    val stage = when (view.state) {
+        1, 2 -> 1
+        3, 4, 5 -> 2
+        6 -> 3
+        7 -> 4
+        else -> 0
+    }
+    val stageLabel = when (stage) {
+        1 -> text("邀请", "Invite")
+        2 -> text("核对", "Compare")
+        3 -> text("预览", "Preview")
+        else -> text("展示", "Show")
+    }
     val title = when {
         view.previewing() -> text("先看看，只有你可见", "Only you can see this")
         view.previewTimedOut -> text("本地预览已关闭", "Private preview closed")
@@ -175,9 +195,20 @@ private class Copy(private val en: Boolean) {
             }
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)) {
+                if (view.active()) {
+                    Row(Modifier.fillMaxWidth().semantics {
+                        contentDescription = text("第 $stage 步，共四步：$stageLabel", "Step $stage of 4: $stageLabel")
+                    }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeat(4) { i ->
+                            Box(Modifier.weight(1f).height(4.dp).background(
+                                if (i < stage) colors.primary else colors.outlineVariant, RoundedCornerShape(3.dp)))
+                        }
+                    }
+                }
                 if (!compact || !view.active()) {
                     Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(14.dp)) {
-                        Text(text("离线预演 · 无网络权限", "Offline rehearsal · No network permission"),
+                        Text(if (view.active()) text("$stage/4 · $stageLabel · 离线预演", "$stage/4 · $stageLabel · Offline")
+                            else text("离线预演 · 无网络权限", "Offline rehearsal · No network permission"),
                             Modifier.padding(12.dp, 6.dp), color = colors.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
@@ -187,7 +218,7 @@ private class Copy(private val en: Boolean) {
                     fontWeight = FontWeight.Bold, color = colors.onBackground)
                 if (wide) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Box(Modifier.weight(1.12f)) { Preview(view, text) }
+                        Box(Modifier.weight(1.12f)) { Preview(m, view, text) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(hint, color = colors.onSurfaceVariant, lineHeight = 22.sp)
                             Actions(m, view, text)
@@ -195,7 +226,7 @@ private class Copy(private val en: Boolean) {
                     }
                 } else {
                     Text(hint, color = colors.onSurfaceVariant, lineHeight = 22.sp)
-                    Preview(view, text)
+                    Preview(m, view, text)
                     Actions(m, view, text)
                 }
                 HorizontalDivider(color = colors.outlineVariant)
@@ -207,7 +238,7 @@ private class Copy(private val en: Boolean) {
     }
 }
 
-@Composable private fun Preview(view: Gate.Snapshot, text: Copy) {
+@Composable private fun Preview(m: Rehearsal, view: Gate.Snapshot, text: Copy) {
     Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(22.dp)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,13 +254,16 @@ private class Copy(private val en: Boolean) {
             }
         }
         if (view.previewing() || view.viewerVisible()) {
-            key(view.generation, view.viewEpoch) { Sample(text, view.viewerVisible()) }
+            key(view.generation, view.viewEpoch) {
+                Sample(text, view.viewerVisible()) { m.displayed(view) }
+            }
             Text(if (view.viewerVisible()) text("观看者可见 · 仅能标记", "Viewer sees chart · Marks only")
                 else text("观看者不可见 · 到时关闭预览", "Hidden from viewer · Auto-discard"),
                 color = Color(0xFFC5E4D9), fontSize = 13.sp, lineHeight = 18.sp)
-        } else if (view.state in 3..5) {
-            Text(text("分享者    4821  7356", "Sharer    4821  7356"), color = Color.White, fontSize = 18.sp)
-            Text(text("观看者    4821  7356", "Viewer    4821  7356"), color = Color.White, fontSize = 18.sp)
+        } else if (view.state in 3..5 && view.example != null) {
+            val sample = view.example
+            Text(text("分享者    ", "Sharer    ") + sample.sharer, color = Color.White, fontSize = 18.sp)
+            Text(text("观看者    ", "Viewer    ") + sample.viewer, color = Color.White, fontSize = 18.sp)
             Text(text("示例数字 · 不能加入会话", "Example numbers · Not a join code"), color = Color(0xFFC5E4D9),
                 fontSize = 13.sp, lineHeight = 18.sp)
         } else {
@@ -240,7 +274,17 @@ private class Copy(private val en: Boolean) {
     }
 }
 
-@Composable private fun Sample(text: Copy, interactive: Boolean) {
+@Composable private fun Sample(text: Copy, interactive: Boolean, onDisplayed: () -> Unit) {
+    var inView by remember { mutableStateOf(false) }
+    LaunchedEffect(inView, interactive) {
+        if (!interactive && inView) {
+            // Wait for the chart layout and a frame boundary before starting
+            // the review interval. The gate separately checks its generation.
+            withFrameNanos { }
+            withFrameNanos { }
+            onDisplayed()
+        }
+    }
     var point by remember { mutableStateOf<Offset?>(null) }
     var serial by remember { mutableIntStateOf(0) }
     fun mark(location: Offset) { point = location; serial++ }
@@ -258,6 +302,11 @@ private class Copy(private val en: Boolean) {
         }
     } else Modifier
     Canvas(Modifier.fillMaxWidth().heightIn(min = 80.dp).aspectRatio(2.85f)
+        .onGloballyPositioned { slot ->
+            val visible = slot.boundsInWindow()
+            inView = slot.size.width > 0 && slot.size.height > 0 &&
+                visible.width >= slot.size.width * 0.6f && visible.height >= slot.size.height * 0.5f
+        }
         .semantics {
             contentDescription = text("合成折线图，仅限本次预演", "Synthetic chart for this rehearsal")
             if (interactive) {
@@ -270,7 +319,14 @@ private class Copy(private val en: Boolean) {
         }
         listOf(mint, Color(0xFF54C4A6), Color(0xFFF4D396)).forEachIndexed { j, color ->
             fun at(i: Int) = Offset(size.width * i / 100f, size.height * (0.5f + 0.27f * sin(i / 13f + j * 0.85f)))
-            for (i in 1..100) drawLine(color, at(i - 1), at(i), 2.5.dp.toPx())
+            val curve = Path().apply {
+                moveTo(0f, at(0).y)
+                for (i in 1..100) {
+                    val p = at(i)
+                    lineTo(p.x, p.y)
+                }
+            }
+            drawPath(curve, color, style = Stroke(width = 2.5.dp.toPx()))
         }
         point?.let { p ->
             val center = Offset(size.width * p.x, size.height * p.y)
@@ -289,7 +345,12 @@ private class Copy(private val en: Boolean) {
             }
         }
         when (view.state) {
-            0 -> choice(text("分享者 · 创建演示邀请", "Sharer · Create invitation"), Gate.HOST, Gate.INVITE)
+            0 -> {
+                choice(text("分享者 · 创建演示邀请", "Sharer · Create invitation"), Gate.HOST, Gate.INVITE)
+                OutlinedButton({ m.practice(view) }, button, shape = RoundedCornerShape(14.dp)) {
+                    Text(text("演练数字不一致", "Practice a mismatch"))
+                }
+            }
             1 -> choice(text("观看者 · 请求加入", "Viewer · Request to join"), Gate.VIEWER, Gate.JOIN)
             2 -> {
                 choice(text("分享者 · 接受请求", "Sharer · Accept request"), Gate.HOST, Gate.ACCEPT)
@@ -302,8 +363,9 @@ private class Copy(private val en: Boolean) {
             }
             6 -> {
                 if (view.previewing()) {
-                    Button({ m.confirm(view) }, button, shape = RoundedCornerShape(14.dp)) {
-                        Text(text("确认展示测试图", "Confirm and show chart"), fontSize = 16.sp)
+                    Button({ m.confirm(view) }, button, enabled = view.canConfirm, shape = RoundedCornerShape(14.dp)) {
+                        Text(if (view.canConfirm) text("确认展示测试图", "Confirm and show chart")
+                            else text("请先核对预览画面", "Review the chart first"), fontSize = 16.sp)
                     }
                     OutlinedButton({ m.cancel(view) }, button, shape = RoundedCornerShape(14.dp)) {
                         Text(text("取消预览", "Discard preview"))

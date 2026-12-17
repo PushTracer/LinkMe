@@ -65,6 +65,8 @@ public final class SessionChecks {
         s = model.action(s, Gate.HOST, Gate.INVITE, now);
         s = model.action(s, Gate.VIEWER, Gate.JOIN, now+1);
         s = model.action(s, Gate.HOST, Gate.ACCEPT, now+2);
+        if (s.example == null || s.example.mismatch || !s.example.sharer.equals(s.example.viewer))
+            throw new AssertionError("Expected matching examples");
         s = model.action(s, Gate.VIEWER, Gate.VIEWER_OK, now+3);
         expect(model.preview(s, now+3).state, 5);
         if (model.snapshot().previewing()) throw new AssertionError("Premature draft");
@@ -93,20 +95,30 @@ public final class SessionChecks {
             hidden(g.confirm(draft2, 30200));
             if (!g.snapshot().previewTimedOut) throw new AssertionError("Draft deadline");
             Gate.Snapshot draft3 = g.preview(g.snapshot(), 30201);
-            Gate.Snapshot live = g.confirm(draft3, 30202);
+            if (draft3.canConfirm || !g.confirm(draft3, 30202).previewing())
+                throw new AssertionError("Immediate confirmation");
+            g.previewDisplayed(draft1, 30202);
+            if (g.tick(31202).canConfirm) throw new AssertionError("Stale observation");
+            g.previewDisplayed(draft3, 31202);
+            if (g.tick(32201).canConfirm) throw new AssertionError("Short review");
+            g.previewDisplayed(draft3, 32201);
+            Gate.Snapshot reviewed = g.tick(32202);
+            if (!reviewed.canConfirm) throw new AssertionError("Review didn't arm");
+            if (!g.confirm(draft3, 32202).previewing()) throw new AssertionError("Early button became valid");
+            Gate.Snapshot live = g.confirm(reviewed, 32202);
             if (!live.viewerVisible() || live.previewing()) throw new AssertionError("View not shown");
-            hidden(g.action(live, Gate.HOST, Gate.PAUSE, 30203));
-            hidden(g.confirm(draft3, 30204));
-            Gate.Snapshot draft4 = g.preview(g.snapshot(), 30205);
-            expect(g.background(30206).state, 12);
-            hidden(g.confirm(draft4, 30207));
+            hidden(g.action(live, Gate.HOST, Gate.PAUSE, 32203));
+            hidden(g.confirm(draft3, 32204));
+            Gate.Snapshot draft4 = g.preview(g.snapshot(), 32205);
+            expect(g.background(32206).state, 12);
+            hidden(g.confirm(draft4, 32207));
             g.reset(draft4.generation);
-            Gate.Snapshot replacement = verified(g, 30208);
-            hidden(g.confirm(draft4, 30215));
-            expect(g.action(draft4, Gate.HOST, Gate.END, 30216).state, 6);
-            Gate.Snapshot pending = g.preview(replacement, 30217);
-            expect(g.action(replacement, Gate.HOST, Gate.END, 30218).state, 8);
-            hidden(g.confirm(pending, 30219));
+            Gate.Snapshot replacement = verified(g, 32208);
+            hidden(g.confirm(draft4, 32215));
+            expect(g.action(draft4, Gate.HOST, Gate.END, 32216).state, 6);
+            Gate.Snapshot pending = g.preview(replacement, 32217);
+            expect(g.action(replacement, Gate.HOST, Gate.END, 32218).state, 8);
+            hidden(g.confirm(pending, 32219));
         }
         try (Gate g = new Gate()) {
             Gate.Snapshot ready = verified(g, 0);
@@ -127,8 +139,53 @@ public final class SessionChecks {
         }
         System.out.println("ANDROID_DRAFT_CONSENT_OK");
     }
+    private void rehearsal() {
+        for (int role : new int[]{Gate.HOST, Gate.VIEWER}) {
+            try (Gate g = new Gate()) {
+                Gate.Snapshot initial = g.snapshot();
+                Gate.Snapshot invited = g.practiceMismatch(initial, 1);
+                expect(invited.state, 1);
+                expect(g.practiceMismatch(initial, 2).state, 1);
+                Gate.Snapshot requested = g.action(invited, Gate.VIEWER, Gate.JOIN, 3);
+                if (requested.example != null) throw new AssertionError("Early example");
+                Gate.Snapshot comparing = g.action(requested, Gate.HOST, Gate.ACCEPT, 4);
+                if (comparing.example == null || !comparing.example.mismatch ||
+                        comparing.example.sharer.equals(comparing.example.viewer))
+                    throw new AssertionError("Expected a mismatch");
+                int action = role == Gate.HOST ? Gate.HOST_OK : Gate.VIEWER_OK;
+                expect(g.action(comparing, role, action, 5).state, 11);
+                if (g.snapshot().example != null) throw new AssertionError("Stale example");
+                hidden(g.preview(comparing, 6));
+                g.reset(comparing.generation);
+                Gate.Snapshot ready = verified(g, 10);
+                if (ready.example != null) throw new AssertionError("Example survived check");
+                Gate.Snapshot draft = g.preview(ready, 20);
+                for (long time : new long[]{1020, 15020, 30019}) {
+                    if (g.confirm(draft, time).viewerVisible() || g.snapshot().canConfirm)
+                        throw new AssertionError("Timer alone permitted sharing");
+                }
+                hidden(g.previewDisplayed(draft, 30020));
+            }
+        }
+        try (Gate g = new Gate()) {
+            Gate.Snapshot ready = verified(g, 0);
+            Gate.Snapshot draft = g.preview(ready, 100);
+            g.previewDisplayed(draft, 150);
+            Gate.Snapshot armed = g.tick(1150);
+            if (!armed.canConfirm) throw new AssertionError("Review required");
+            hidden(g.cancel(armed, 1200));
+            Gate.Snapshot fresh = g.preview(g.snapshot(), 1300);
+            g.previewDisplayed(armed, 1301);
+            if (g.tick(2400).canConfirm || !g.confirm(armed, 2400).previewing())
+                throw new AssertionError("Previous review carried forward");
+            g.previewDisplayed(fresh, 2500);
+            expect(g.background(3500).state, 12);
+            hidden(g.confirm(fresh, 3501));
+        }
+        System.out.println("ANDROID_EXAMPLE_AND_REVIEW_OK");
+    }
     private void run() {
-        lifecycle();presenter();drafts();
+        lifecycle();presenter();drafts();rehearsal();
         int state=0;
         state=expect(step(state,0,0),1);
         state=expect(step(state,1,1),2);
