@@ -2,6 +2,7 @@
 //! message is a fixed-size synthetic raster block and its digest. Peers
 //! live inside this process. No command, file or device data can be supplied.
 #![forbid(unsafe_code)]
+pub mod pair;
 use anyhow::{ensure, Context, Result};
 use linkme_session::{
     diagnostics::{RollingStats, Route, Snapshot},

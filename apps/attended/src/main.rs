@@ -8,6 +8,7 @@ use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
+mod pairing;
 mod typography;
 
 const INK: Color = Color::from_rgb(15, 61, 53);
@@ -44,6 +45,8 @@ fn icon_rgba() -> Vec<u8> {
 }
 type Check = mpsc::Receiver<Result<Report, ()>>;
 struct Preview {
+    pair_mode: bool,
+    pair_panel: pairing::PairPanel,
     start: Instant,
     seq: u64,
     gate: Session,
@@ -54,6 +57,8 @@ struct Preview {
 impl Default for Preview {
     fn default() -> Self {
         Self {
+            pair_mode: true,
+            pair_panel: pairing::PairPanel::default(),
             start: Instant::now(),
             seq: 1,
             gate: Session::new(1),
@@ -336,15 +341,19 @@ impl Preview {
         let en = self.english;
         egui::CentralPanel::default().frame(egui::Frame::none().fill(LIGHT).inner_margin(26.)).show(ctx,|ui|{
             egui::ScrollArea::vertical().show(ui,|ui|{
-                ui.set_max_width(1220.);
+                ui.set_max_width(ui.available_width().min(1220.));
                 ui.horizontal(|ui|{
                     ui.label(Text::new("LinkMe").size(25.).strong().color(INK));
                     ui.label(Text::new(label(en,"  2.0  /  本机验证版","  2.0  /  Local preview")).size(14.).color(GREEN));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         if ui.button(if en{"中文"}else{"EN"}).clicked(){self.english= !en;}
+                        let can_switch = !self.pair_panel.busy() && (self.gate.state()==State::Idle || self.gate.state().closed()) && self.receiver.is_none();
+                        let switch=if self.pair_mode{label(en,"单窗预演","Rehearsal")}else{label(en,"双窗协作","Two windows")};
+                        if ui.add_enabled(can_switch,egui::Button::new(switch)).clicked(){self.reset();self.pair_mode= !self.pair_mode;}
                     });
                 });
                 ui.add_space(18.);
+                if self.pair_mode{self.pair_panel.show(ui,en);return;}
                 ui.label(Text::new(title(self.gate.state(),en)).size(34.).strong().color(INK));
                 ui.label(Text::new(label(en,"仅测试授权流程与本机加密传输，不访问真实屏幕、文件、终端或剪贴板。","Authorization and encrypted local transport only. No desktop, file, terminal or clipboard access.")).size(15.).color(GRAY));
                 ui.add_space(18.);
@@ -370,6 +379,19 @@ impl eframe::App for Preview {
     }
 }
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pair-check")) {
+        match linkme_local::pair::check_pair() {
+            Ok(frames) => println!(
+                "PAIRED_LOCAL_OK frames={} marker=ok pause=ok revoke=ok",
+                frames
+            ),
+            Err(_) => {
+                eprintln!("PAIRED_LOCAL_FAILED");
+                std::process::exit(3);
+            }
+        }
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-check")) {
         match linkme_local::self_check() {
             Ok(r) => println!(
@@ -418,7 +440,10 @@ mod tests {
     #[test]
     fn render_narrow_and_wide_rehearsal_states() {
         let ctx = egui::Context::default();
-        let mut app = Preview::default();
+        let mut app = Preview {
+            pair_mode: false,
+            ..Default::default()
+        };
         let draw = |app: &mut Preview, width: f32| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -447,6 +472,26 @@ mod tests {
                     draw(&mut app, width);
                 }
                 assert_eq!(app.gate.state(), State::Ended);
+            }
+        }
+    }
+    #[test]
+    fn two_window_landing_renders_at_small_and_large_widths() {
+        let ctx = egui::Context::default();
+        let mut app = Preview::default();
+        for en in [false, true] {
+            app.english = en;
+            for w in [460., 850., 1366.] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(w, 800.),
+                    )),
+                    ..Default::default()
+                };
+                let result = ctx.run(input, |c| app.render(c));
+                assert!(!result.shapes.is_empty());
+                assert!(result.shapes.iter().all(|x| x.clip_rect.is_finite()));
             }
         }
     }

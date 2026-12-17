@@ -1,6 +1,6 @@
 [package]
 name = "linkme-local"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -14,3 +14,4 @@ rustls.workspace = true
 rcgen.workspace = true
 blake3.workspace = true
 rand.workspace = true
+data-encoding = "2.6"

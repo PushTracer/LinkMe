@@ -26,6 +26,7 @@ def main():
     run("cargo", "clippy", "--locked", *net, "--all-targets", "--all-features", "--", "-D", "warnings")
     run("cargo", "test", "--locked", *net)
     run("cargo", "run", "--locked", *net, "-p", "linkme-attended", "--", "--self-check")
+    run("cargo", "run", "--locked", *net, "-p", "linkme-attended", "--", "--pair-check")
     if options.jni:
         if not sys.platform.startswith("linux"):
             raise SystemExit("--jni expects Linux and a JDK.")
