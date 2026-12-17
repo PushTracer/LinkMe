@@ -1,4 +1,5 @@
 /** A single attended connection. No desktop input, camera, microphone or file I/O. */
+import {isPoint,readRegion} from './region.mjs';
 export const codeText=s=>s.replace(/[\s-]/g,'').toUpperCase();
 export function remainingTime(ms) {
   const seconds=Math.max(0,Math.ceil(ms/1000));
@@ -23,7 +24,8 @@ export function readMessage(text){
   if(p.type==='chat'&&typeof p.body==='string'&&p.body.length<=400&&p.body.trim()&&!/[\p{Cc}\p{Cf}]/u.test(p.body))return {type:'chat',body:p.body};
   if(['ready','bye'].includes(p.type))return {type:p.type};
   if(!Number.isSafeInteger(p.epoch)||p.epoch<1)return null;
-  if(p.type==='pointer'&&[p.x,p.y].every(x=>Number.isFinite(x)&&x>=0&&x<=1))return {type:'pointer',x:p.x,y:p.y,epoch:p.epoch};
+  if(p.type==='pointer'&&isPoint(p))return {type:'pointer',x:p.x,y:p.y,epoch:p.epoch};
+  if(p.type==='region')return readRegion(p);
   if(['stop','screen','demo'].includes(p.type))return {type:p.type,epoch:p.epoch};
   return null;
 }
@@ -70,7 +72,8 @@ export class Peer {
       if(p.type==='ready'){this.remoteReady=true;return;}
       if(!this.active)return;
       if(['screen','demo','stop'].includes(p.type)&&this.role!=='helper')return;
-      if(p.type==='pointer'&&(this.role!=='host'||!this.visible||this.epoch!==p.epoch))return;
+      if((p.type==='pointer'||p.type==='region')&&
+         (this.role!=='host'||!this.visible||this.epoch!==p.epoch))return;
       if(p.type==='screen'||p.type==='demo'){
         if(p.epoch<=this.epoch||this.visible)return;
         this.epoch=p.epoch;this.visible=true;
@@ -99,8 +102,17 @@ export class Peer {
   }
   activate(){if(this.active||!this.ready)return;this.active=true;this.send({type:'ready'});}
   send(value){
-    if(!this.ready||!this.active||this.channel.bufferedAmount>32768||!readMessage(JSON.stringify(value)))return false;
-    try{this.channel.send(JSON.stringify(value));return true;}catch{return false;}
+    if(!this.ready||!this.active||this.channel.bufferedAmount>32768)return false;
+    try{
+      const payload=readMessage(JSON.stringify(value));
+      if(!payload)return false;
+      if((payload.type==='pointer'||payload.type==='region')&&
+         (this.role!=='helper'||!this.visible||payload.epoch!==this.epoch))return false;
+      if(['screen','demo','stop'].includes(payload.type)&&
+         (this.role!=='host'||payload.epoch!==this.epoch))return false;
+      // Only the allowlisted representation crosses this connection.
+      this.channel.send(JSON.stringify(payload));return true;
+    }catch{return false;}
   }
   clearMedia(){
     const stream=this.source;this.source=null;

@@ -1,4 +1,11 @@
 const copy={
+  boxMode:['临时框选','Highlight area'],
+  boxCancel:['取消框选','Cancel highlight'],
+  boxFirst:['先选一个角，再选对角。也可用方向键和 Enter。Esc 取消。','Select a corner, then the opposite corner. Or use arrows and Enter. Esc cancels.'],
+  boxSecond:['再选对角，确认后双方可见 4 秒。Esc 取消。','Choose the opposite corner. Both of you will see the outline for 4 seconds. Esc cancels.'],
+  boxSmall:['范围太小，请把对角选得远一点。Esc 取消。','Too small. Choose a corner farther away. Esc cancels.'],
+  boxTimeout:['框选已取消，未发送。不再使用原来的角。','Highlight cancelled. Nothing was sent. Select both corners again.'],
+  markFailed:['标记未发出，请重试。','Mark not sent. Try again.'],
   connectionHelp:['可查看下方检查结果，或返回桌面端，用两个原生窗口试用合成画面。','Check the results below, or use the two native windows in the desktop app to try synthetic content.'],
   watchTitle:['加入只读协助','Join as a viewer'],
   watchLead:['输入对方的 12 位邀请码。双方核对数字后，还需等对方确认分享。','Enter a 12-character invitation. Verify the numbers together, then wait for the sharer to confirm.'],

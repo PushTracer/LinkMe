@@ -136,6 +136,7 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
         ("/", "200"),
         ("/quality.mjs", "200"),
         ("/lease.mjs", "200"),
+        ("/region.mjs", "200"),
         ("/capabilities.mjs", "200"),
         ("/not-a-file", "404"),
     ] {
@@ -160,6 +161,10 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
         }
         if path == "/capabilities.mjs" {
             assert!(response.contains("export function browserSupport"));
+            assert!(response.contains("text/javascript"));
+        }
+        if path == "/region.mjs" {
+            assert!(response.contains("export class RegionDraft"));
             assert!(response.contains("text/javascript"));
         }
         if path == "/lease.mjs" {

@@ -82,3 +82,8 @@ input{background:var(--bg);border:1px solid var(--stroke);padding:14px 15px;min-
 #roleCards.viewerOnly input{margin:0}
 #roleCards.viewerOnly button{margin:0}
 @media(max-width:580px){#roleCards.viewerOnly #joinForm{grid-template-columns:minmax(0,1fr)}}
+
+#boxMode[aria-pressed=true]{background:var(--mint);color:#103d36;border-color:var(--mint)}
+#frame[data-selecting=true]{outline:2px solid var(--mint);outline-offset:-2px}
+#frame[data-selecting=true]:focus-visible{outline-offset:-5px}
+.stagefoot #tip{min-width:0;line-height:1.5;overflow-wrap:anywhere}

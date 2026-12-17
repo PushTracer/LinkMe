@@ -72,7 +72,8 @@
 <div id="draftWarning" class="warning" role="status" data-t="draftWarning" hidden>只有你能看见预览。确认窗口没有敏感信息后再分享。</div><div class="stagefoot actions"><button id="share" data-t="share">选择窗口预览</button><button id="demo" class="secondary" data-t="demo">预览测试画面</button>
 <button id="publish" hidden data-t="publish">确认分享这个窗口</button><button id="discard" class="secondary" hidden data-t="discard">取消预览</button>
 <button id="stop" hidden class="danger" data-t="stop">停止共享</button><button id="full" class="secondary" hidden data-t="full">全屏查看</button>
-<small id="tip"></small></div></div>
+<button id="boxMode" class="secondary" aria-pressed="false" aria-describedby="tip" data-t="boxMode" hidden>临时框选</button>
+<small id="tip" role="status" aria-live="polite"></small></div></div>
 <aside><div class="labelrow"><h3 data-t="chat">会话消息</h3><span id="channelBadge" class="badge">WebRTC</span></div>
 <div id="messages" role="log" aria-live="polite"></div><form id="chatForm"><label for="chat" data-t="message">发送消息</label><div class="inline"><input type="text" id="chat" maxlength="400" autocomplete="off" required><button id="send" data-t="send">发送</button></div></form>
 </aside></div>
