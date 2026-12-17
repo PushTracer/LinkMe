@@ -155,6 +155,21 @@ function clearPlayback(s){
   put('playbackNote','');put('liveBadge','');s.canMark=false;
   for(const attr of ['aria-label','role','tabindex'])$('frame').removeAttribute(attr);
 }
+// Keep a focused message field accessible when controls appear above it.
+// Honor deliberate scrolling away and never move focus to an offscreen field.
+function visibleEditor(){
+  const input=$('chat');
+  if(document.hidden||document.activeElement!==input||document.fullscreenElement)return false;
+  const bounds=input.getBoundingClientRect();
+  return bounds.bottom>0&&bounds.top<innerHeight;
+}
+function preserveEditor(wasVisible){
+  if(!wasVisible||document.activeElement!==$('chat'))return;
+  const input=$('chat'),bounds=input.getBoundingClientRect();
+  if(bounds.bottom>innerHeight+0.5||bounds.top<-.5){
+    input.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+}
 function playback(s){
   if(!isCurrent(s)||s.role!=='helper'||!s.kind)return;
   const q=s.observer?.sample();
@@ -164,6 +179,7 @@ function playback(s){
   const state=q?.state??'unknown';
   const badge={waiting:'frameWait',missing:'frameMissing',quiet:'frameQuiet',unknown:'frameUnknown'};
   const note={missing:'missingHint',quiet:'quiet',unknown:'unknownHint'};
+  const editing=$('liveBadge').dataset.playback!==state&&visibleEditor();
   $('liveBadge').dataset.playback=state;
   put('liveBadge',t(badge[state]??(s.kind==='screen'?'screenOn':'demoOn')));
   show('playbackNote',!!note[state]);put('playbackNote',note[state]?t(note[state]):'');
@@ -184,6 +200,7 @@ function playback(s){
     for(const attr of ['aria-label','role','tabindex'])$('frame').removeAttribute(attr);
   }
   markHelp(s);
+  preserveEditor(editing);
 }
 function stopLocal(s,key='closed',remote=true){
   if(!isCurrent(s))return;
@@ -272,6 +289,20 @@ async function advance(s){
   if(v.state==='verify'&&p.ready&&!s.security)s.security=await p.verification(v.id);
   if(v.state==='active'&&p.ready&&s.security)p.activate();
 }
+// A disappearing button must not abandon keyboard users at the document root.
+// Focus only a non-action label. Never auto-focus consent, and never interrupt
+// a user typing in chat or still interacting with an available control.
+function sceneFocus(s,stage,target){
+  if(s.scene===stage)return;
+  const initial=!s.scene;
+  s.scene=stage;
+  if(initial||document.hidden||!isCurrent(s))return;
+  const a=document.activeElement;
+  if(a&&a!==document.body&&!a.closest('[hidden]')&&!a.matches(':disabled')&&
+     !['status','peerLive','liveBadge','draftWarning'].includes(a.id)&&
+     !(a.id==='frame'&&!s.kind))return;
+  $(target).focus();
+}
 function render(s){
   if(!isCurrent(s))return;
   const v=s.view,host=s.role==='host',p=s.peer;
@@ -281,6 +312,8 @@ function render(s){
   if(!grant.left){stopLocal(s,grant.reason);return;}
   updateClocks(s,grant);
   if(live){
+    const phase=s.draft?'preview':s.kind?'shown':s.choosing?'choosing':'connected';
+    const editing=s.scene!==phase&&visibleEditor();
     put('digits','');
     show('qualityPanel',!host&&!!s.kind);
     put('peerLive',v.peer);
@@ -296,6 +329,8 @@ function render(s){
     else{show('full',false);put('tip',s.kind?t('marker'):'');}
     $('share').disabled=$('demo').disabled=!!s.choosing;
     if(!s.introduced){s.introduced=true;line('ready','event');}
+    sceneFocus(s,phase,phase==='preview'?'draftWarning':'liveBadge');
+    preserveEditor(editing);
     return;
   }
   const waiting=v.state==='waiting',pending=v.state==='pending',verify=v.state==='verify'&&!!s.security;
@@ -307,6 +342,7 @@ function render(s){
   put('digits',waiting?friendly(v.code):verify?friendly(s.security):'');
   show('confirm',verify&&!v.confirmed);put('cancel',t(verify?'mismatch':pending&&host?'deny':'cancel'));
   $('confirm').disabled=s.askedConfirm===true;$('accept').disabled=s.askedAccept===true;
+  sceneFocus(s,verify&&v.confirmed?'confirmed':k,'status');
 }
 function line(text,side){
   const node=document.createElement('div');node.className=side;node.dir='auto';
@@ -454,6 +490,7 @@ $('boxMode').onclick=()=>{
   $('frame').dataset.selecting='true';
   $('frame').setAttribute('aria-label',t('boxFirst'));
   markHelp(s);drawMarker(s,{type:'draft'});$('frame').focus();
+  $('frame').scrollIntoView({block:'nearest',inline:'nearest'});
 };
 function sendMark(e,center=false){
   const s=session,v=$('screen');if(!canAnnotate(s))return;
@@ -507,8 +544,8 @@ $('copy').onclick=async()=>{
     notify('selectedCode');
   }catch{notify('copyFailed');}
 };
-$('accept').onclick=()=>{if(!session||session.askedAccept)return;session.askedAccept=true;$('accept').disabled=true;submitAction(session,'accept');};
-$('confirm').onclick=()=>{if(!session||session.askedConfirm||!session.security)return;session.askedConfirm=true;$('confirm').disabled=true;submitAction(session,'confirm');};
+$('accept').onclick=()=>{if(!session||session.askedAccept)return;session.askedAccept=true;$('accept').disabled=true;$('status').focus();submitAction(session,'accept');};
+$('confirm').onclick=()=>{if(!session||session.askedConfirm||!session.security)return;session.askedConfirm=true;$('confirm').disabled=true;$('status').focus();submitAction(session,'confirm');};
 $('cancel').onclick=$('end').onclick=()=>{if(session)stopLocal(session);};
 $('share').onclick=()=>startSharing('screen');$('demo').onclick=()=>startSharing('demo');
 $('publish').onclick=e=>{

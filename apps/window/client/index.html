@@ -54,7 +54,7 @@
 </section>
 <section id="pending" hidden>
 <div class="intro"><div class="labelrow"><span class="eyebrow" data-t="verifyEyebrow">02 · 确认</span><time id="ttl">00:00</time></div>
-<h1 id="status" tabindex="-1"></h1><p id="hint"></p></div>
+<h1 id="status" tabindex="-1" aria-live="polite"></h1><p id="hint"></p></div>
 <div class="panel"><div id="peerLine" hidden><span data-t="peer">对方名称</span> <bdi id="peerName"></bdi></div>
 <div id="challenge" hidden><div class="small" id="challengeLabel"></div><output id="digits" dir="ltr"></output></div>
 <div class="actions">
@@ -65,11 +65,11 @@
 <section id="live" hidden>
 <div class="labelrow livehead"><div><span class="eyebrow" data-t="liveEyebrow">03 · 会话</span><h2 id="peerLive"></h2></div>
 <button class="danger" id="end" data-t="end">结束会话</button></div>
-<div class="livebody"><div class="stage"><div class="stagehead"><span id="liveBadge" role="status" aria-live="polite"></span><span class="quality" id="metrics"></span><time id="liveTime"></time></div>
+<div class="livebody"><div class="stage"><div class="stagehead"><span id="liveBadge" tabindex="-1" role="status" aria-live="polite"></span><span class="quality" id="metrics"></span><time id="liveTime"></time></div>
 <div id="frame" class="frame"><video id="screen" autoplay muted playsinline hidden></video><div id="empty"><span class="pulse"></span><p id="screenText"></p></div>
 <canvas id="marks" width="1280" height="720" hidden></canvas></div>
 <div id="playbackNote" class="warning" role="status" hidden></div>
-<div id="draftWarning" class="warning" role="status" data-t="draftWarning" hidden>只有你能看见预览。确认窗口没有敏感信息后再分享。</div><div class="stagefoot actions"><button id="share" data-t="share">选择窗口预览</button><button id="demo" class="secondary" data-t="demo">预览测试画面</button>
+<div id="draftWarning" tabindex="-1" class="warning" role="status" data-t="draftWarning" hidden>只有你能看见预览。确认窗口没有敏感信息后再分享。</div><div class="stagefoot actions"><button id="share" data-t="share">选择窗口预览</button><button id="demo" class="secondary" data-t="demo">预览测试画面</button>
 <button id="publish" hidden data-t="publish">确认分享这个窗口</button><button id="discard" class="secondary" hidden data-t="discard">取消预览</button>
 <button id="stop" hidden class="danger" data-t="stop">停止共享</button><button id="full" class="secondary" hidden data-t="full">全屏查看</button>
 <button id="boxMode" class="secondary" aria-pressed="false" aria-describedby="tip" data-t="boxMode" hidden>临时框选</button>
