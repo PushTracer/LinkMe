@@ -1,0 +1,63 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LinkMe · 只读协助</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.mjs"></script>
+</head><body>
+<header><div class="wrap bar"><div class="brand"><img src="/icon.svg" alt="" width="40" height="40"> <span data-t="brand">LinkMe</span><span class="line"></span><span class="sub" data-t="desk">只读协助</span></div>
+<div class="tools"><span class="local" data-t="local">本机验证版</span><button id="lang" class="text" lang="en">EN</button></div></div></header>
+<main class="wrap">
+<section id="landing">
+<div class="intro"><span class="eyebrow" data-t="eyebrow">01 · 连接</span>
+<h1 data-t="headline">一起看，随时停。</h1><p data-t="lead">输入一次性邀请码，经双方确认后，再由分享者选择要展示的窗口。</p>
+</div>
+<div class="grid">
+<section class="hostcard">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 290 160" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M90 129h135M133 102v24m34-24v24" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+<rect x="47" y="12" width="206" height="103" rx="13" fill="#145c4c" stroke="currentColor" stroke-width="3"/>
+<circle cx="61" cy="26" r="2.8" fill="currentColor"/><circle cx="70" cy="26" r="2.8" fill="currentColor"/>
+<path d="M90 75 107 59l15 14 30-33 14 17 24-12 19 19" stroke="#baf79b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="198" y="50" width="56" height="99" rx="10" fill="#123f36" stroke="#baf79b" stroke-width="3"/>
+<path d="M219 140h14" stroke="currentColor" stroke-linecap="round" stroke-width="2"/>
+<circle cx="225" cy="98" r="13" stroke="#baf79b" stroke-width="2.5"/><path d="m219 98 5 4 7-9" stroke="#baf79b" stroke-width="2.5" stroke-linecap="round"/>
+<path d="m61 67 35 17-13 5 8 16-7 3-9-15-10 11z" fill="#fff" stroke="#123f36" stroke-width="2" stroke-linejoin="round"/>
+</svg>
+</div>
+<h2 data-t="host">分享一个窗口</h2><p data-t="hostBody">仅在我同意后，对方才能观看。对方不能操作我的设备。</p>
+<button class="primary" id="create" data-t="create">创建一次性邀请</button></section>
+<section class="joincard"><div class="labelrow"><h2 data-t="join">加入协助</h2><span class="badge" data-t="guestBadge">仅观看</span></div>
+<p data-t="joinBody">向分享者索取 12 位邀请码。</p>
+<form id="joinForm"><label for="code" data-t="codeTitle">邀请码</label>
+<input id="code" dir="ltr" placeholder="ABCD EFGH JKLM" autocomplete="off" maxlength="16" autocapitalize="characters" spellcheck="false" required>
+<button id="join" data-t="joinButton">请求加入</button></form>
+</section></div>
+<div class="identity">
+<label for="name" data-t="name">我的显示名称</label><input id="name" maxlength="36" autocomplete="off" placeholder="本机用户">
+<span data-t="nameHint">仅向本次连接的另一方显示。</span></div>
+</section>
+<section id="pending" hidden>
+<div class="intro"><div class="labelrow"><span class="eyebrow" data-t="verifyEyebrow">02 · 确认</span><time id="ttl">00:00</time></div>
+<h1 id="status" tabindex="-1"></h1><p id="hint"></p></div>
+<div class="panel"><div id="peerLine" hidden><span data-t="peer">对方名称</span> <bdi id="peerName"></bdi></div>
+<div id="challenge" hidden><div class="small" id="challengeLabel"></div><output id="digits" dir="ltr"></output></div>
+<div class="actions">
+<button id="copy" hidden data-t="copy">复制邀请码</button><button id="accept" hidden data-t="accept">允许建立连接</button>
+<button id="confirm" hidden data-t="confirm">已与对方核对，数字一致</button><button class="secondary" id="cancel" data-t="cancel">取消</button>
+</div><p id="privacy" class="muted" data-t="noStream">尚未共享屏幕。不要向陌生人提供验证码、支付信息或密码。</p></div>
+</section>
+<section id="live" hidden>
+<div class="labelrow livehead"><div><span class="eyebrow" data-t="liveEyebrow">03 · 会话</span><h2 id="peerLive"></h2></div>
+<button class="danger" id="end" data-t="end">结束会话</button></div>
+<div class="livebody"><div class="stage"><div class="stagehead"><span id="liveBadge"></span><span class="quality" id="metrics"></span><time id="liveTime"></time></div>
+<div id="frame" class="frame"><video id="screen" autoplay muted playsinline hidden></video><div id="empty"><span class="pulse"></span><p id="screenText"></p></div>
+<canvas id="marks" width="1280" height="720" hidden></canvas></div>
+<div id="draftWarning" class="warning" role="status" data-t="draftWarning" hidden>只有你能看见预览。确认窗口没有敏感信息后再分享。</div><div class="stagefoot actions"><button id="share" data-t="share">选择窗口预览</button><button id="demo" class="secondary" data-t="demo">预览测试画面</button>
+<button id="publish" hidden data-t="publish">确认分享这个窗口</button><button id="discard" class="secondary" hidden data-t="discard">取消预览</button>
+<button id="stop" hidden class="danger" data-t="stop">停止共享</button><button id="full" class="secondary" hidden data-t="full">全屏查看</button>
+<small id="tip"></small></div></div>
+<aside><div class="labelrow"><h3 data-t="chat">会话消息</h3><span id="channelBadge" class="badge">WebRTC</span></div>
+<div id="messages" role="log" aria-live="polite"></div><form id="chatForm"><label for="chat" data-t="message">发送消息</label><div class="inline"><input type="text" id="chat" maxlength="400" autocomplete="off" required><button id="send" data-t="send">发送</button></div></form>
+</aside></div>
+<p class="muted" data-t="privacy">会话结束后，此页面清除消息和邀请码。请勿分享敏感窗口。</p></section>
+<div id="notice" role="status" aria-live="polite" hidden></div>
+<footer><span data-t="localHint">仅供本机双窗口验证 · 不连接外部中继</span><details><summary data-t="test">如何试用？</summary><p data-t="testHint">在同一台电脑的两个窗口中打开此页。一个创建邀请，另一个输入邀请码并请求加入。核对安全码后，选择“预览测试画面”，再确认分享即可体验，不必分享真实屏幕。</p></details></footer>
+</main></body></html>

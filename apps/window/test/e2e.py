@@ -1,0 +1,193 @@
+"""Run two isolated browser contexts against local ephemeral app. No real screen access."""
+import os
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+
+ROOT=Path(__file__).resolve().parents[1]
+REPORTS=ROOT/'reports'
+REPORTS.mkdir(exist_ok=True)
+expect.set_options(timeout=24000)
+@contextmanager
+def local_server():
+    binary=os.environ.get('LINKME_BIN')
+    if not binary: raise RuntimeError("Set LINKME_BIN to the built linkme-attended executable.")
+    p=subprocess.Popen([binary,'--window-check'],cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                       text=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    try:
+        url=p.stdout.readline().strip().rstrip('/')
+        assert url.startswith('http://127.0.0.1:'), 'Expected a local-only window service'
+        yield url,p
+    finally:
+        if p.poll() is None:
+            p.stdin.write('close\n');p.stdin.flush()
+        assert p.wait(10)==0, 'Window companion did not exit'
+
+def snap(page,key):
+    page.screenshot(path=REPORTS/(key+'.png'),full_page=True)
+
+def pair(host,viewer):
+    host.locator('#name').fill('林晓 · 工作台')
+    host.locator('#create').click()
+    expect(host.locator('#copy')).to_be_visible()
+    code=host.locator('#digits').inner_text()
+    viewer.locator('#name').fill('江澈 · 平板')
+    viewer.locator('#code').fill(code)
+    viewer.locator('#join').click()
+    expect(host.locator('#accept')).to_be_visible()
+    expect(host.locator('#share')).not_to_be_visible()
+    host.locator('#accept').click()
+    expect(host.locator('#confirm')).to_be_visible()
+    expect(viewer.locator('#confirm')).to_be_visible()
+    a,b=[pg.locator('#digits').inner_text() for pg in [host,viewer]]
+    assert a==b and len(a)==9,'verification mismatch'
+    # Do not include the short-lived verification number in snapshots.
+    host.locator('#confirm').click()
+    expect(host.locator('#status')).to_contain_text('等待另一方')
+    expect(host.locator('#live')).not_to_be_visible()
+    viewer.locator('#confirm').click()
+    for pg in host,viewer:
+        expect(pg.locator('#live')).to_be_visible()
+    return code
+
+def frame_ready(pg, source=False):
+    # Receivers may adapt resolution independently of the source. Require
+    # advancing decoded video and matching synthetic colors, not a given codec size.
+    pg.wait_for_function("""() => {const v=document.querySelector('#screen');
+      return !!v.srcObject && !v.paused && v.videoWidth>=320 && v.videoHeight>=180 && v.currentTime>0.1}""",timeout=10000)
+    data=pg.locator('#screen').evaluate("""async v=>{
+      const t=v.currentTime;
+      await new Promise(resolve=>setTimeout(resolve,400));
+      const c=document.createElement('canvas');c.width=32;c.height=18;
+      const g=c.getContext('2d');g.drawImage(v,0,0,32,18);
+      const [r,b,k]=g.getImageData(0,0,1,1).data;
+      return [v.videoWidth,v.videoHeight,v.currentTime-t,r,b,k]
+    }""")
+    width,height,advanced,red,green,blue=data
+    if source: assert (width,height)==(1280,720)
+    assert abs(width/height-16/9)<0.04 and advanced>0
+    assert red < 50 and abs(green-60)<24 and abs(blue-56)<24
+    print('SYNTHETIC_FRAME_OK',width,height,'time_advanced=yes',flush=True)
+
+def no_overflow(pg):
+    assert pg.evaluate('() => document.documentElement.scrollWidth<=innerWidth'),pg.url
+
+def main():
+    with local_server() as (url,server), sync_playwright() as p:
+        channel=os.environ.get("BROWSER_CHANNEL")
+        browser=p.chromium.launch(headless=True,channel=channel,executable_path=os.getenv('CHROMIUM_BIN') or None)
+        a=browser.new_context(viewport={'width':1380,'height':880},locale='zh-CN')
+        b=browser.new_context(viewport={'width':410,'height':850},locale='zh-CN',has_touch=True)
+        host,viewer=a.new_page(),b.new_page()
+        errors=[];external=[];responses=[]
+        for pg in host,viewer:
+            pg.on('pageerror',lambda exc: errors.append(str(exc)))
+            pg.on('request',lambda req: external.append(req.url) if not req.url.startswith(url) else None)
+            pg.on('response',lambda r:responses.append([r.status,r.url]) if r.status>=400 else None)
+            pg.goto(url)
+            no_overflow(pg)
+        try:
+            snap(host,'01-desktop');snap(viewer,'01-phone')
+            viewer.locator('#lang').click()
+            expect(viewer.locator('h1').first).to_have_text('Share on your terms.')
+            viewer.reload()
+            expect(viewer.locator('#join')).to_have_text('Request to join')
+            snap(viewer,'01-phone-en');no_overflow(viewer)
+            # Prove denial tears down the room and prevents code reuse.
+            host.locator('#create').click();expect(host.locator('#copy')).to_be_visible()
+            previous=host.locator('#digits').inner_text()
+            viewer.locator('#code').fill(previous);viewer.locator('#join').click()
+            expect(host.locator('#accept')).to_be_visible();host.locator('#cancel').click()
+            expect(viewer.locator('#landing')).to_be_visible()
+            viewer.locator('#code').fill(previous);viewer.locator('#join').click()
+            expect(viewer.locator('#notice')).to_contain_text('invalid')
+            print('DENY_AND_REPLAY_OK',flush=True)
+            viewer.locator('#lang').click()
+            pair(host,viewer)
+            for pg in host,viewer:
+                no_overflow(pg)
+                expect(pg.locator('#screen')).not_to_be_visible()
+            assert host.evaluate("() => !localStorage.getItem('token') && !sessionStorage.getItem('token')")
+            expect(viewer.locator('#share')).not_to_be_visible()
+            print('BILATERAL_CONFIRM_OK',flush=True)
+            # Do not open or auto-accept a system picker in unattended tests.
+            expect(host.locator('#publish')).not_to_be_visible()
+            expect(host.locator('#draftWarning')).not_to_be_visible()
+            host.locator('#demo').click()
+            expect(host.locator('#publish')).to_be_visible()
+            frame_ready(host,True)
+            expect(viewer.locator('#screen')).not_to_be_visible()
+            assert viewer.evaluate("() => !document.querySelector('#screen').srcObject")
+            host.locator('#discard').click()
+            assert host.evaluate("() => !document.querySelector('#screen').srcObject")
+            expect(viewer.locator('#screen')).not_to_be_visible()
+            host.locator('#demo').click()
+            host.locator('#publish').click()
+            frame_ready(host,True);frame_ready(viewer)
+            print('PRIVATE_PREVIEW_AND_DISCARD_OK',flush=True)
+            malicious='<sample>text only</sample>'
+            viewer.locator('#chat').fill(malicious)
+            viewer.locator('#send').click()
+            expect(host.locator('#messages')).to_contain_text(malicious)
+            assert host.locator('#messages sample').count()==0
+            host.locator('#chat').fill('这是一条双端消息。');host.locator('#send').click()
+            expect(viewer.locator('#messages')).to_contain_text('双端消息')
+            viewer.locator('#frame').click()
+            expect(host.locator('#marks')).to_be_visible(timeout=3000)
+            expect(host.locator('#marks')).not_to_be_visible(timeout=4000)
+            print('REAL_RTC_STREAM_CHAT_ANNOTATION_OK',flush=True)
+            host.keyboard.press('Escape')
+            for pg in host,viewer: expect(pg.locator('#screen')).not_to_be_visible()
+            assert viewer.evaluate("() => !document.querySelector('#screen').srcObject")
+            host.locator('#demo').click();host.locator('#publish').click();frame_ready(viewer)
+            host.locator('#end').click()
+            for pg in host,viewer:
+                expect(pg.locator('#landing')).to_be_visible()
+                assert pg.locator('#messages').inner_text()==''
+                assert pg.locator('#digits').inner_text()==''
+            print('REVOKE_AND_CLEAR_OK',flush=True)
+            pair(host,viewer)
+            host.locator('#demo').click();host.locator('#publish').click();frame_ready(viewer)
+            host.locator('#chat').fill('请标记你要讨论的位置。');host.locator('#send').click()
+            viewer.locator('#chat').fill('这段曲线的变化很明显。');viewer.locator('#send').click()
+            expect(host.locator('#messages')).to_contain_text('曲线')
+            viewer.locator('#frame').click()
+            expect(host.locator('#marks')).to_be_visible(timeout=3000)
+            snap(host,'03-session-host');snap(viewer,'03-viewer-phone')
+            viewer.set_viewport_size({'width':1080,'height':760})
+            snap(viewer,'04-tablet');no_overflow(viewer)
+            if viewer.locator('#full').is_visible():
+                viewer.locator('#full').click()
+                viewer.wait_for_function('!!document.fullscreenElement',timeout=5000)
+                viewer.evaluate("document.exitFullscreen()")
+            viewer.close();expect(host.locator('#landing')).to_be_visible()
+            print('DISCONNECT_AND_CLEANUP_OK',flush=True)
+            viewer=b.new_page()
+            viewer.on('pageerror',lambda exc: errors.append(str(exc)))
+            viewer.on('request',lambda req: external.append(req.url) if not req.url.startswith(url) else None)
+            viewer.goto(url)
+            pair(host,viewer)
+            host.locator('#demo').click()
+            host.locator('#publish').click()
+            frame_ready(viewer)
+            server.stdin.write('close\n');server.stdin.flush()
+            assert server.wait(6)==0
+            for pg in host,viewer:
+                expect(pg.locator('#landing')).to_be_visible(timeout=6000)
+                assert pg.evaluate("() => !document.querySelector('#screen').srcObject")
+                assert pg.locator('#messages').inner_text()==''
+            print('NATIVE_CLOSE_CLEARS_BOTH_VIEWS_OK',flush=True)
+            assert not external, 'external request observed'
+            assert not errors,errors
+            assert all(status in (410,404) for status,_ in responses),responses
+            print('E2E_OK',flush=True)
+        except BaseException:
+            for pg,name in [(host,'host'),(viewer,'viewer')]:
+                if not pg.is_closed():
+                    if pg.locator('#pending').is_hidden(): snap(pg,'error-'+name)
+                    print(name,'page status:',pg.locator('#notice').inner_text()[:160],flush=True)
+            print('errors',errors,'http',responses,flush=True)
+            raise
+        finally:browser.close()
+if __name__=='__main__':main()

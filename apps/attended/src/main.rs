@@ -45,6 +45,8 @@ fn icon_rgba() -> Vec<u8> {
 }
 type Check = mpsc::Receiver<Result<Report, ()>>;
 struct Preview {
+    window: Option<linkme_window::LocalWindow>,
+    window_failed: bool,
     pair_mode: bool,
     pair_panel: pairing::PairPanel,
     start: Instant,
@@ -57,6 +59,8 @@ struct Preview {
 impl Default for Preview {
     fn default() -> Self {
         Self {
+            window: None,
+            window_failed: false,
             pair_mode: true,
             pair_panel: pairing::PairPanel::default(),
             start: Instant::now(),
@@ -331,6 +335,73 @@ impl Preview {
             }
         });
     }
+
+    fn browser_mode(&mut self, ui: &mut egui::Ui) {
+        let en = self.english;
+        if self.window.as_ref().is_some_and(|w| !w.running()) {
+            self.window = None;
+        }
+        if self.window.is_some() {
+            ui.label(
+                Text::new(label(
+                    en,
+                    "只读协助 · 本机双窗",
+                    "View-only · Two local windows",
+                ))
+                .size(29.)
+                .strong()
+                .color(INK),
+            );
+            ui.add_space(12.);
+            frame(Color::WHITE).show(ui,|ui|{
+                ui.set_min_width(ui.available_width());
+                ui.label(Text::new(label(en,
+                    "在同一台电脑的两个浏览器窗口打开下方地址。一个窗口创建邀请，另一个加入。核对数字后才能预览，确认分享后对方才能看见。",
+                    "Open this local address in two windows on this computer. Confirm the numbers, preview your selection privately, then choose whether to share.")).size(16.).color(INK));
+                ui.add_space(10.);
+                let url=self.window.as_ref().unwrap().url().to_owned();
+                ui.monospace(&url);ui.add_space(10.);
+                if action(ui,label(en,"在浏览器打开一扇窗口","Open one browser window"),true){
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
+                }
+                if ui.button(label(en,"复制本机地址","Copy local address")).clicked(){ui.ctx().copy_text(url);}
+                ui.add_space(14.);
+                ui.label(Text::new(label(en,"仅允许单个窗口或标签页，不采集音频。退出此入口后，本机临时服务关闭。最长运行 45 分钟。","One window or tab only. No audio. The local preview closes when you stop it or after 45 minutes.")).color(GRAY));
+                if action(ui,label(en,"关闭只读预览","Stop local preview"),false){self.window=None;}
+            });
+        } else {
+            self.pair_panel.show(ui, en);
+            if !self.pair_panel.busy() {
+                ui.add_space(12.);
+                let button = egui::Button::new(
+                    Text::new(label(
+                        en,
+                        "试用只读窗口共享 · 本机浏览器",
+                        "Try view-only sharing · Local browser",
+                    ))
+                    .color(GREEN)
+                    .strong(),
+                )
+                .fill(Color::WHITE)
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .rounding(10.);
+                if ui.add_sized([ui.available_width(), 44.], button).clicked() {
+                    self.window = linkme_window::LocalWindow::open().ok();
+                    self.window_failed = self.window.is_none();
+                }
+                if self.window_failed {
+                    ui.label(
+                        Text::new(label(
+                            en,
+                            "无法打开本机预览。未启动共享。",
+                            "Could not open the local preview. Nothing is shared.",
+                        ))
+                        .color(RED),
+                    );
+                }
+            }
+        }
+    }
     fn render(&mut self, ctx: &egui::Context) {
         self.tick();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape))
@@ -347,13 +418,13 @@ impl Preview {
                     ui.label(Text::new(label(en,"  2.0  /  本机验证版","  2.0  /  Local preview")).size(14.).color(GREEN));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         if ui.button(if en{"中文"}else{"EN"}).clicked(){self.english= !en;}
-                        let can_switch = !self.pair_panel.busy() && (self.gate.state()==State::Idle || self.gate.state().closed()) && self.receiver.is_none();
+                        let can_switch = self.window.is_none() && !self.pair_panel.busy() && (self.gate.state()==State::Idle || self.gate.state().closed()) && self.receiver.is_none();
                         let switch=if self.pair_mode{label(en,"单窗预演","Rehearsal")}else{label(en,"双窗协作","Two windows")};
                         if ui.add_enabled(can_switch,egui::Button::new(switch)).clicked(){self.reset();self.pair_mode= !self.pair_mode;}
                     });
                 });
                 ui.add_space(18.);
-                if self.pair_mode{self.pair_panel.show(ui,en);return;}
+                if self.pair_mode{self.browser_mode(ui);return;}
                 ui.label(Text::new(title(self.gate.state(),en)).size(34.).strong().color(INK));
                 ui.label(Text::new(label(en,"仅测试授权流程与本机加密传输，不访问真实屏幕、文件、终端或剪贴板。","Authorization and encrypted local transport only. No desktop, file, terminal or clipboard access.")).size(15.).color(GRAY));
                 ui.add_space(18.);
@@ -379,6 +450,18 @@ impl eframe::App for Preview {
     }
 }
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--window-check")) {
+        use std::io::{BufRead, Read, Write};
+        let Ok(server) = linkme_window::LocalWindow::open() else {
+            std::process::exit(4);
+        };
+        println!("{}", server.url());
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().take(16).read_line(&mut line);
+        drop(server);
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--pair-check")) {
         match linkme_local::pair::check_pair() {
             Ok(frames) => println!(

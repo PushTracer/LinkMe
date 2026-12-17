@@ -1,6 +1,6 @@
 [package]
 name = "linkme-attended"
-version = "2.0.0-alpha.2"
+version = "2.0.0-alpha.3"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -9,3 +9,4 @@ publish = false
 eframe.workspace = true
 linkme-session = { path = "../../crates/linkme-session" }
 linkme-local = { path = "../../crates/linkme-local" }
+linkme-window = { path = "../../crates/linkme-window" }

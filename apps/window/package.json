@@ -1,0 +1,13 @@
+{
+  "name": "linkme-window-checks",
+  "private": true,
+  "version": "2.0.0-alpha.3",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/capture.test.mjs",
+    "test:e2e": "python test/e2e.py"
+  }
+}

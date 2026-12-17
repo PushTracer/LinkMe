@@ -1,11 +1,12 @@
-# LinkMe · 2.0.0-alpha.2
+# LinkMe · 2.0.0-alpha.3
 
-**先核对，再分享，随时停止。** 在一台电脑上打开两个 LinkMe 窗口，就能体验邀请、核对、分享和临时标注。两个进程通过本机 QUIC 传输真实的合成图块，不录制你的桌面。
+**先核对，再分享，随时停止。** 在一台电脑上打开两个 LinkMe 窗口，就能体验邀请、核对、分享和临时标注。默认双窗模式通过本机 QUIC 传送合成图块；独立的只读窗口模式使用 WebRTC，须明确选择、预览并再次确认才会分享。
 
-桌面端与 Android 均为 alpha.2。Android 仍是独立的离线预演。**此版本不能连接另一台设备，不是远程控制正式版。**
+桌面端为 alpha.3，Android 为 alpha.2 离线预演。**此版本不能连接另一台设备，不是远程控制正式版。**
 
 | 入口 | 可以做什么 | 限制 |
 | --- | --- | --- |
+| Windows / Linux · 只读窗口 | 由桌面程序打开临时本机入口，双方确认、预览、只读视频、临时标记、会话文字 | 仅本机浏览器窗口；不允许整个显示器，不请求摄像头或麦克风 |
 | Windows / Linux · 双窗口 | 一次性邀请、双方核对、动态测试图、临时标记、暂停、撤销 | 仅本机回环；没有屏幕捕获、设备操作或远程命令 |
 | Windows / Linux · 单窗预演 | 用一个窗口演练双方操作，查看本机往返时间 | 往返时间不是公网或中国区域测速 |
 | Android 手机 / 平板 | 中英文 Compose 布局、合成图触控标记、共用 Rust 授权时限、离开前台撤销 | 仅 arm64 离线预演，未申请网络权限 |
@@ -26,6 +27,15 @@ cargo run --locked -p linkme-attended
 
 没有账号、固定连接密码或服务器配置。双窗演示只用于本机，不能用于验证他人的真实身份。
 
+## 试用只读窗口
+
+1. 点击桌面应用首页的「试用只读窗口共享」，再点「在浏览器打开一扇窗口」两次。在同一台电脑的新窗口或标签页中分别选择创建和加入，不要把本机地址发给别人。
+2. 同意建立连接并核对两边显示的安全码。若不一致就结束。**先试「预览测试画面」**：只有分享者看到它，取消预览后另一端仍无画面。点击确认后，两边才播放动态图，可以发送文字或点图标记。
+3. 如要试用真实窗口，必须主动点击「选择窗口预览」，使用浏览器的系统选择器选择一个无敏感内容的窗口或标签页。浏览器已在本地采集时，预览还没发送。核对画面后再点「确认分享这个窗口」，也可取消。未确认的预览在 30 秒后自动关闭。浏览器不支持时请使用测试画面。
+4. 点击「停止共享」、按 Esc 或使用系统停止共享控件。重新分享必须重新选择并确认。任一方结束即关闭这次会话。回到桌面程序关闭入口，或退出程序，临时本机服务随之停止。
+
+页面资源已内嵌，不需要安装 Node 服务或另行部署。该模式需要支持 WebRTC 的现代浏览器；没有可用的本地 ICE 路径时应停止会话。手动复制的邀请码可能保留在系统剪贴板历史，显示名称不是已经验证的身份。
+
 ## 无界面检查
 
 ```sh
@@ -41,6 +51,9 @@ cargo run --locked -p linkme-attended -- --self-check
 # Rust 测试及静态检查
 cargo test --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
+
+# 浏览器媒体策略单测（仅开发者测试需要 Node 22+）
+node --test apps/window/test/capture.test.mjs
 
 # Linux + JDK 17：包含真实的 Java → Rust JNI 冒烟测试
 python3 tools/verify.py --jni
@@ -58,7 +71,8 @@ Android 需要 JDK 17、Gradle 8.9、Android SDK 35、Build Tools 35.0.0、NDK 2
 
 - [linkme-session](crates/linkme-session/src/lib.rs)：授权与撤销的纯状态机；不执行网络、设备或文件操作。
 - [linkme-local](crates/linkme-local/src/lib.rs)：本机自检和[双窗口会话](crates/linkme-local/src/pair/mod.rs)，没有通用转发入口。
+- [内置本机入口](crates/linkme-window/src/lib.rs) · [窗口界面](apps/window/client/index.html)：受授权状态约束的临时信令和浏览器端只读视频。
 - [桌面入口](apps/attended/src/main.rs) · [Android 入口](apps/android/attended/src/main/java/com/linkme/attended/MainActivity.kt)
-- [安全与架构](docs/architecture.md) · [验收计划](docs/verification.md) · [来源与使用边界](NOTICE.md)
+- [安全与架构](docs/architecture.md) · [验收计划](docs/verification.md) · [迭代证据](docs/acceptance.md) · [来源与使用边界](NOTICE.md)
 
 不包含旧部署配置、旧项目历史、私有签名、原有终端/设备输入/文件处理模块或后台服务。请勿把回环自检结果作为跨网络可用性承诺。

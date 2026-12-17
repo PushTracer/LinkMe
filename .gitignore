@@ -15,3 +15,4 @@ jniLibs/
 *.so
 *.pdb
 __pycache__/
+apps/window/reports/

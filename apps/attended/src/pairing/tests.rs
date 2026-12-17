@@ -160,3 +160,26 @@ fn invalid_paste_returns_to_empty_field_without_autoconnecting() {
     let panel = &b.app.pair_panel;
     assert!(panel.invalid && panel.typed.is_empty() && !panel.busy());
 }
+
+#[test]
+fn native_window_companion_starts_only_after_click_and_stops() {
+    for (english, width, open, end) in [
+        (
+            true,
+            960.,
+            "Try view-only sharing · Local browser",
+            "Stop local preview",
+        ),
+        (false, 460., "试用只读窗口共享 · 本机浏览器", "关闭只读预览"),
+    ] {
+        let mut window = Window::new(english, width);
+        window.draw(vec![]);
+        assert!(window.app.window.is_none());
+        window.click(open);
+        let preview = window.app.window.as_ref().unwrap();
+        assert!(preview.running());
+        assert!(preview.url().starts_with("http://127.0.0.1:"));
+        window.click(end);
+        assert!(window.app.window.is_none());
+    }
+}

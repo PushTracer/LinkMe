@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/linkme-session", "crates/linkme-local", "apps/attended"]
-default-members = ["crates/linkme-session", "crates/linkme-local", "apps/attended"]
+members = ["crates/linkme-session", "crates/linkme-local", "crates/linkme-window", "apps/attended"]
+default-members = ["crates/linkme-session", "crates/linkme-local", "crates/linkme-window", "apps/attended"]
 
 [workspace.package]
 edition = "2021"
