@@ -23,6 +23,7 @@ def main():
         subprocess.run(list(args), cwd=ROOT, env=env, check=True)
 
     run(sys.executable, "tools/test_preview_slots.py")
+    run(sys.executable, "tools/test_android_package.py")
     run("cargo", "fmt", "--all", "--check")
     run("cargo", "clippy", "--locked", *net, "--all-targets", "--all-features", "--", "-D", "warnings")
     run("cargo", "test", "--locked", *net)

@@ -1,44 +1,65 @@
 package com.linkme.attended;
 
 /**
- * Single-activity, offline-only presenter. The host application loads the JNI
- * library first. All policy decisions and deadlines live in the Rust reducer.
- * UI callbacks must return the generation they were created for.
+ * Single-activity, offline-only presenter. Rust owns session state and expiry.
+ * A shorter, independently revocable draft binds its confirmation to one
+ * presentation generation. The application never persists a live grant.
  */
 final class Gate implements AutoCloseable {
     static final int HOST = 0, VIEWER = 1, SYSTEM = 2;
     static final int INVITE = 0, JOIN = 1, ACCEPT = 2, HOST_OK = 3, VIEWER_OK = 4,
         START = 5, PAUSE = 6, END = 7, DECLINE = 8, MISMATCH = 10, LOST = 11;
-    private static final int TICK = -1, DISCONNECTED = 12;
+    private static final int TICK = -1, CONNECTED = 6, SHARING = 7, DISCONNECTED = 12;
+    private static final long PREVIEW_MS = 30_000;
 
-    // Package visibility permits direct JNI contract checks on a JVM.
+    // JNI contract checks exercise these exact symbols on the JVM.
     native long open();
     native long update(long handle, int actor, int event, long nowMs);
     native void dispose(long handle);
     native int step(int state, int actor, int event);
 
     static final class Snapshot {
-        final long generation;
+        final long generation, viewEpoch, remaining, previewRemaining;
         final int state;
-        final long remaining;
-        Snapshot(long generation, int state, long remaining) {
+        final boolean previewTimedOut;
+        Snapshot(long generation, long viewEpoch, int state, long remaining,
+                 long previewRemaining, boolean previewTimedOut) {
             this.generation = generation;
+            this.viewEpoch = viewEpoch;
             this.state = state;
             this.remaining = remaining;
+            this.previewRemaining = previewRemaining;
+            this.previewTimedOut = previewTimedOut;
         }
-        boolean active() { return state >= 1 && state <= 7; }
+        boolean active() { return state >= 1 && state <= SHARING; }
+        boolean previewing() { return state == CONNECTED && previewRemaining > 0; }
+        boolean viewerVisible() { return state == SHARING; }
     }
 
-    private long handle;
+    private long handle, viewEpoch, draftUntil;
     private Snapshot latest;
-    private boolean closed;
+    private boolean closed, draftExpired;
 
     Gate() { begin(); }
+
     private void begin() {
         handle = open();
-        latest = new Snapshot(handle, handle > 0 ? 0 : DISCONNECTED, 0);
+        clearDraft(false);
+        latest = new Snapshot(handle, viewEpoch, handle > 0 ? 0 : DISCONNECTED, 0, 0, false);
     }
+
+    private void clearDraft(boolean expired) {
+        draftUntil = 0;
+        draftExpired = expired;
+        viewEpoch++;
+    }
+
     Snapshot snapshot() { return latest; }
+
+    private boolean fresh(Snapshot drawn) {
+        return drawn != null && !closed && handle > 0 && drawn.generation == handle &&
+               drawn.viewEpoch == latest.viewEpoch && drawn.state == latest.state;
+    }
 
     Snapshot reset(long expected) {
         if (!closed && expected == handle && latest.state >= 8) {
@@ -47,14 +68,53 @@ final class Gate implements AutoCloseable {
         }
         return latest;
     }
+
     Snapshot tick(long now) {
-        return latest.active() ? apply(handle, SYSTEM, TICK, now) : latest;
+        return latest.active() ? transition(SYSTEM, TICK, now) : latest;
     }
+
     Snapshot background(long now) {
-        return latest.active() ? apply(handle, SYSTEM, LOST, now) : latest;
+        return latest.active() ? transition(SYSTEM, LOST, now) : latest;
     }
+
     Snapshot apply(long expected, int role, int action, long now) {
         if (closed || handle <= 0 || expected != handle || latest.state >= 8) return latest;
+        // A session handle is never sufficient to present a draft.
+        if (action == START) return tick(now);
+        return transition(role, action, now);
+    }
+
+    Snapshot action(Snapshot drawn, int role, int event, long now) {
+        if (drawn == null || drawn.generation != handle) return latest;
+        // Stop is fail-safe even if the display changed as it was tapped.
+        if (event != END && !fresh(drawn)) return tick(now);
+        return apply(drawn.generation, role, event, now);
+    }
+
+    Snapshot preview(Snapshot drawn, long now) {
+        tick(now);
+        if (!fresh(drawn) || latest.state != CONNECTED || latest.previewing()) return latest;
+        long duration = Math.min(PREVIEW_MS, latest.remaining);
+        if (duration <= 0 || now > Long.MAX_VALUE - duration) return background(now);
+        clearDraft(false);
+        draftUntil = now + duration;
+        return tick(now);
+    }
+
+    Snapshot cancel(Snapshot drawn, long now) {
+        tick(now);
+        if (!fresh(drawn) || !latest.previewing()) return latest;
+        clearDraft(false);
+        return tick(now);
+    }
+
+    Snapshot confirm(Snapshot drawn, long now) {
+        tick(now);
+        if (!fresh(drawn) || !latest.previewing() || !drawn.previewing()) return latest;
+        return transition(HOST, START, now);
+    }
+
+    private Snapshot transition(int role, int action, long now) {
         long packed = update(handle, role, action, now);
         if (packed < 0) {
             // Rejected input is not a state update. Re-read policy before drawing.
@@ -64,16 +124,22 @@ final class Gate implements AutoCloseable {
         if (packed < 0 || next > DISCONNECTED) {
             dispose(handle);
             handle = 0;
-            latest = new Snapshot(0, DISCONNECTED, 0);
+            clearDraft(false);
+            latest = new Snapshot(0, viewEpoch, DISCONNECTED, 0, 0, false);
         } else {
-            latest = new Snapshot(handle, next, packed & 0xffffffffL);
+            if (next != latest.state) clearDraft(false);
+            else if (draftUntil != 0 && now >= draftUntil) clearDraft(true);
+            latest = new Snapshot(handle, viewEpoch, next, packed & 0xffffffffL,
+                    draftUntil == 0 ? 0 : draftUntil - now, draftExpired);
         }
         return latest;
     }
+
     @Override public void close() {
         if (!closed && handle > 0) dispose(handle);
         handle = 0;
         closed = true;
-        latest = new Snapshot(0, DISCONNECTED, 0);
+        clearDraft(false);
+        latest = new Snapshot(0, viewEpoch, DISCONNECTED, 0, 0, false);
     }
 }

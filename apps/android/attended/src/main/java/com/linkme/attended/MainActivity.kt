@@ -3,9 +3,11 @@ package com.linkme.attended
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -29,11 +31,22 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlin.math.sin
 
-private val ink = Color(0xFF103D36)
-private val accent = Color(0xFF006B56)
+private val panel = Color(0xFF103D36)
 private val mint = Color(0xFFBAF79B)
-private val paper = Color(0xFFF3F7F4)
-private val red = Color(0xFFA63027)
+private val light = lightColorScheme(
+    primary = Color(0xFF006B56), onPrimary = Color.White,
+    background = Color(0xFFF3F7F4), onBackground = panel,
+    surface = Color.White, onSurface = panel,
+    surfaceVariant = Color(0xFFDCEEE4), onSurfaceVariant = Color(0xFF365A51),
+    error = Color(0xFFA63027), outline = Color(0xFF72958A), outlineVariant = Color(0xFFD0E2D8)
+)
+private val dark = darkColorScheme(
+    primary = Color(0xFF83E6BF), onPrimary = Color(0xFF053B30),
+    background = Color(0xFF0B1916), onBackground = Color(0xFFEBF7F0),
+    surface = Color(0xFF102820), onSurface = Color(0xFFEBF7F0),
+    surfaceVariant = Color(0xFF1C3830), onSurfaceVariant = Color(0xFFC1D9D0),
+    error = Color(0xFFFFB5A9), outline = Color(0xFF6F9288), outlineVariant = Color(0xFF29463D)
+)
 
 private class Rehearsal {
     private val gate = Gate()
@@ -41,27 +54,35 @@ private class Rehearsal {
         private set
 
     fun step(view: Gate.Snapshot, role: Int, event: Int) {
-        if (view.state != current.state || view.generation != current.generation) return
-        current = gate.apply(view.generation, role, event, SystemClock.elapsedRealtime())
+        current = gate.action(view, role, event, SystemClock.elapsedRealtime())
     }
     fun reset(view: Gate.Snapshot) { current = gate.reset(view.generation) }
+    fun preview(view: Gate.Snapshot) { current = gate.preview(view, SystemClock.elapsedRealtime()) }
+    fun cancel(view: Gate.Snapshot) { current = gate.cancel(view, SystemClock.elapsedRealtime()) }
+    fun confirm(view: Gate.Snapshot) { current = gate.confirm(view, SystemClock.elapsedRealtime()) }
     fun tick() {
         val next = gate.tick(SystemClock.elapsedRealtime())
-        if (next.state != current.state || next.remaining / 1000 != current.remaining / 1000) current = next
+        if (next.viewEpoch != current.viewEpoch || seconds(next.remaining) != seconds(current.remaining)
+            || seconds(next.previewRemaining) != seconds(current.previewRemaining)) current = next
     }
     fun background() { current = gate.background(SystemClock.elapsedRealtime()) }
     fun dispose() { gate.close() }
 }
 
+private fun seconds(ms: Long) = (ms + 999L) / 1000L
+
 class MainActivity : ComponentActivity() {
     private lateinit var model: Rehearsal
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         System.loadLibrary("linkme_session")
         model = Rehearsal()
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = accent, surface = Color.White, background = paper, onSurface = ink)) {
-                Surface(Modifier.fillMaxSize(), color = paper) { MainPanel(model) }
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    MainPanel(model)
+                }
             }
         }
     }
@@ -99,8 +120,8 @@ private class Copy(private val en: Boolean) {
         2 -> this("接受只进入核对步骤。拒绝后须重新发起。", "Accepting only starts verification. Declining closes this request.")
         3 -> this("这里仅演示核对步骤。实际会话需要通过另一个可信渠道逐位比对。", "This is a rehearsal. In a real session, compare every digit using another trusted channel.")
         4, 5 -> this("只有一方确认时，仍不能展示测试图。", "One confirmation is not enough to share a view.")
-        6 -> this("本次只展示合成图。离开应用即撤销授权。", "Synthetic image only. Leaving the app revokes access.")
-        7 -> this("轻点图上任意位置做临时标记。停止展示会清除标记。", "Tap the image to mark a point briefly. Stopping clears the mark.")
+        6 -> this("先看本地预览。确认展示前，观看者看不到图像。", "Review the sample privately. The viewer sees nothing until you confirm.")
+        7 -> this("轻点图上任意位置做临时标记。停止展示会清除标记。", "Tap the chart to leave a brief mark. Stopping clears it.")
         else -> this("本次授权不可恢复。重新开始需要双方再次核对。", "This authorization cannot resume. A new session requires both parties to confirm again.")
     }
 }
@@ -109,74 +130,117 @@ private class Copy(private val en: Boolean) {
     val view = m.current
     var english by rememberSaveable { mutableStateOf(Locale.getDefault().language != "zh") }
     val text = remember(english) { Copy(english) }
+    val colors = MaterialTheme.colorScheme
+    val title = when {
+        view.previewing() -> text("先看看，只有你可见", "Only you can see this")
+        view.previewTimedOut -> text("本地预览已关闭", "Private preview closed")
+        else -> text.title(view.state)
+    }
+    val hint = when {
+        view.previewing() -> text("这是合成测试图。确认后观看者才可见，取消不会发送。", "This is a synthetic chart. Confirm to show it or discard it without sharing.")
+        view.previewTimedOut -> text("未在 30 秒内确认，测试图没有展示。可重新预览。", "No confirmation within 30 seconds. Nothing was shared. Preview again if needed.")
+        else -> text.hint(view.state)
+    }
     LaunchedEffect(view.generation, view.active()) {
         while (view.active()) {
             delay(250)
             m.tick()
         }
     }
-    BackHandler(enabled = view.active()) { m.step(view, Gate.HOST, Gate.END) }
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-        val wide = maxWidth >= 760.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.4f
-        val edge = if (wide) 34.dp else 20.dp
-        Column(Modifier.fillMaxSize().padding(horizontal = edge)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("LinkMe", Modifier.weight(1f), color = ink, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+    BackHandler(enabled = view.active()) {
+        when {
+            view.previewing() -> m.cancel(view)
+            view.viewerVisible() -> m.step(view, Gate.HOST, Gate.PAUSE)
+            else -> m.step(view, Gate.HOST, Gate.END)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth >= 680.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.4f
+        val compact = maxHeight < 520.dp
+        val edge = if (wide) 32.dp else 18.dp
+        val scroll = key(view.viewEpoch) { rememberScrollState() }
+        Column(Modifier.widthIn(max = 1080.dp).fillMaxSize().padding(horizontal = edge)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 0.dp else 5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("LinkMe", Modifier.weight(1f), color = colors.onBackground, fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp, maxLines = 1)
                 if (view.active()) {
                     TextButton({ m.step(view, Gate.HOST, Gate.END) }, Modifier.heightIn(min = 48.dp)) {
-                        Text(text("结束", "End"), color = red)
+                        Text(text("结束", "End"), color = colors.error)
                     }
                 }
                 TextButton({ english = !english }, Modifier.heightIn(min = 48.dp)) {
                     Text(if (english) "中文" else "EN")
                 }
             }
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Surface(color = Color(0xFFDCEEE4), shape = RoundedCornerShape(14.dp)) {
-                    Text(text("离线预演 · 无网络权限", "Offline rehearsal · No network permission"),
-                        Modifier.padding(12.dp, 7.dp), color = ink, fontSize = 12.sp)
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)) {
+                if (!compact || !view.active()) {
+                    Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(14.dp)) {
+                        Text(text("离线预演 · 无网络权限", "Offline rehearsal · No network permission"),
+                            Modifier.padding(12.dp, 6.dp), color = colors.onSurfaceVariant, fontSize = 12.sp)
+                    }
                 }
-                Text(text.title(view.state), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                    fontSize = if (wide) 36.sp else 29.sp, lineHeight = if (wide) 45.sp else 37.sp, fontWeight = FontWeight.Bold, color = ink)
-                Text(text.hint(view.state), color = Color(0xFF415F58), lineHeight = 24.sp)
-                if (wide) Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Box(Modifier.weight(1.2f)) { Preview(view, text) }
-                    Box(Modifier.weight(1f)) { Actions(m, view, text) }
+                Text(title, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                    fontSize = if (wide && !compact) 36.sp else 27.sp,
+                    lineHeight = if (wide && !compact) 44.sp else 34.sp,
+                    fontWeight = FontWeight.Bold, color = colors.onBackground)
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Box(Modifier.weight(1.12f)) { Preview(view, text) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(hint, color = colors.onSurfaceVariant, lineHeight = 22.sp)
+                            Actions(m, view, text)
+                        }
+                    }
                 } else {
+                    Text(hint, color = colors.onSurfaceVariant, lineHeight = 22.sp)
                     Preview(view, text)
                     Actions(m, view, text)
                 }
-                HorizontalDivider(color = Color(0xFFD3E3D9))
-                Text(text("不读取剪贴板、文件或系统画面。不需要输入密码，不会保存授权。",
-                    "No clipboard, file or screen access. No password or saved consent."), color = Color(0xFF46665D), fontSize = 14.sp)
+                HorizontalDivider(color = colors.outlineVariant)
+                Text(text("离开前台即撤销。不读取屏幕、剪贴板或文件，不保存本次授权。",
+                    "Leaving the app revokes access. No screen, clipboard or file access. No saved consent."),
+                    color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp)
             }
         }
     }
 }
 
 @Composable private fun Preview(view: Gate.Snapshot, text: Copy) {
-    Column(Modifier.fillMaxWidth().background(ink, RoundedCornerShape(22.dp)).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)) {
+    Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(22.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (view.state == 7) text("合成测试图", "Synthetic view") else text("本机协助预演", "Local rehearsal"),
-                Modifier.weight(1f), color = mint, fontWeight = FontWeight.Bold)
+            val status = when {
+                view.previewing() -> text("本地预览", "Private draft")
+                view.viewerVisible() -> text("已展示 · 合成测试图", "Sharing · Synthetic chart")
+                else -> text("本机协助预演", "Local rehearsal")
+            }
+            Text(status, Modifier.weight(1f), color = mint, fontWeight = FontWeight.Bold)
             if (view.active()) {
-                val seconds = (view.remaining + 999L) / 1000L
-                Text(String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60), color = Color.White)
+                val left = seconds(if (view.previewing()) view.previewRemaining else view.remaining)
+                Text(String.format(Locale.ROOT, "%02d:%02d", left / 60, left % 60), color = Color.White)
             }
         }
-        if (view.state == 7) {
-            key(view.generation) { Sample(text) }
+        if (view.previewing() || view.viewerVisible()) {
+            key(view.generation, view.viewEpoch) { Sample(text, view.viewerVisible()) }
+            Text(if (view.viewerVisible()) text("观看者可见 · 仅能标记", "Viewer sees chart · Marks only")
+                else text("观看者不可见 · 到时关闭预览", "Hidden from viewer · Auto-discard"),
+                color = Color(0xFFC5E4D9), fontSize = 13.sp, lineHeight = 18.sp)
+        } else if (view.state in 3..5) {
+            Text(text("分享者    4821  7356", "Sharer    4821  7356"), color = Color.White, fontSize = 18.sp)
+            Text(text("观看者    4821  7356", "Viewer    4821  7356"), color = Color.White, fontSize = 18.sp)
+            Text(text("示例数字 · 不能加入会话", "Example numbers · Not a join code"), color = Color(0xFFC5E4D9),
+                fontSize = 13.sp, lineHeight = 18.sp)
         } else {
             Text(if (view.state >= 8) text("权限已关闭", "Access closed") else text("尚未展示画面", "Nothing shared"),
                 color = Color.White, fontSize = 23.sp, lineHeight = 30.sp)
-            Text(text("不采集真实屏幕", "No screen capture"), color = Color(0xFFBBD5CC))
+            Text(text("不采集真实屏幕", "No screen capture"), color = Color(0xFFC5E4D9))
         }
     }
 }
 
-@Composable private fun Sample(text: Copy) {
+@Composable private fun Sample(text: Copy, interactive: Boolean) {
     var point by remember { mutableStateOf<Offset?>(null) }
     var serial by remember { mutableIntStateOf(0) }
     fun mark(location: Offset) { point = location; serial++ }
@@ -186,26 +250,36 @@ private class Copy(private val en: Boolean) {
             point = null
         }
     }
-    Canvas(Modifier.fillMaxWidth().heightIn(min = 84.dp).aspectRatio(2.3f)
+    val marker = if (interactive) Modifier.pointerInput(Unit) {
+        detectTapGestures { at ->
+            if (size.width > 0 && size.height > 0) {
+                mark(Offset((at.x / size.width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f)))
+            }
+        }
+    } else Modifier
+    Canvas(Modifier.fillMaxWidth().heightIn(min = 80.dp).aspectRatio(2.85f)
         .semantics {
             contentDescription = text("合成折线图，仅限本次预演", "Synthetic chart for this rehearsal")
-            onClick(label = text("临时标记中心", "Mark center briefly")) { mark(Offset(0.5f, 0.5f)); true }
-        }.pointerInput(Unit) {
-            detectTapGestures { at ->
-                if (size.width > 0 && size.height > 0) mark(Offset((at.x / size.width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f)))
+            if (interactive) {
+                onClick(label = text("临时标记中心", "Mark center briefly")) { mark(Offset(0.5f, 0.5f)); true }
             }
-        }) {
+        }.then(marker)) {
+        for (i in 1..3) {
+            val y = size.height * i / 4f
+            drawLine(Color(0xFF23574C), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        }
         listOf(mint, Color(0xFF54C4A6), Color(0xFFF4D396)).forEachIndexed { j, color ->
             fun at(i: Int) = Offset(size.width * i / 100f, size.height * (0.5f + 0.27f * sin(i / 13f + j * 0.85f)))
-            for (i in 1..100) drawLine(color, at(i-1), at(i), 3.dp.toPx())
+            for (i in 1..100) drawLine(color, at(i - 1), at(i), 2.5.dp.toPx())
         }
         point?.let { p ->
             val center = Offset(size.width * p.x, size.height * p.y)
-            drawCircle(ink, 12.dp.toPx(), center, style = Stroke(width = 6.dp.toPx()))
+            drawCircle(panel, 12.dp.toPx(), center, style = Stroke(width = 6.dp.toPx()))
             drawCircle(Color.White, 12.dp.toPx(), center, style = Stroke(width = 3.dp.toPx()))
         }
     }
 }
+
 @Composable private fun Actions(m: Rehearsal, view: Gate.Snapshot, text: Copy) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val button = Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -219,16 +293,29 @@ private class Copy(private val en: Boolean) {
             1 -> choice(text("观看者 · 请求加入", "Viewer · Request to join"), Gate.VIEWER, Gate.JOIN)
             2 -> {
                 choice(text("分享者 · 接受请求", "Sharer · Accept request"), Gate.HOST, Gate.ACCEPT)
-                OutlinedButton({ m.step(view, Gate.HOST, Gate.DECLINE) }, button) { Text(text("拒绝这次请求", "Decline"), color = red) }
+                OutlinedButton({ m.step(view, Gate.HOST, Gate.DECLINE) }, button, shape = RoundedCornerShape(14.dp)) { Text(text("拒绝这次请求", "Decline"), color = MaterialTheme.colorScheme.error) }
             }
             3, 4, 5 -> {
                 if (view.state != 4) choice(text("分享者 · 确认一致", "Sharer · Confirm match"), Gate.HOST, Gate.HOST_OK)
                 if (view.state != 5) choice(text("观看者 · 确认一致", "Viewer · Confirm match"), Gate.VIEWER, Gate.VIEWER_OK)
-                OutlinedButton({ m.step(view, Gate.HOST, Gate.MISMATCH) }, button) { Text(text("不一致，断开", "Mismatch · Disconnect"), color = red) }
+                OutlinedButton({ m.step(view, Gate.HOST, Gate.MISMATCH) }, button, shape = RoundedCornerShape(14.dp)) { Text(text("不一致，断开", "Mismatch · Disconnect"), color = MaterialTheme.colorScheme.error) }
             }
-            6 -> choice(text("分享者 · 展示测试图", "Sharer · Show test image"), Gate.HOST, Gate.START)
+            6 -> {
+                if (view.previewing()) {
+                    Button({ m.confirm(view) }, button, shape = RoundedCornerShape(14.dp)) {
+                        Text(text("确认展示测试图", "Confirm and show chart"), fontSize = 16.sp)
+                    }
+                    OutlinedButton({ m.cancel(view) }, button, shape = RoundedCornerShape(14.dp)) {
+                        Text(text("取消预览", "Discard preview"))
+                    }
+                } else {
+                    Button({ m.preview(view) }, button, shape = RoundedCornerShape(14.dp)) {
+                        Text(text("预览测试图", "Preview test chart"), fontSize = 16.sp)
+                    }
+                }
+            }
             7 -> choice(text("分享者 · 停止展示", "Sharer · Stop sharing"), Gate.HOST, Gate.PAUSE)
-            else -> Button({ m.reset(view) }, button) { Text(text("重新开始", "Start over")) }
+            else -> Button({ m.reset(view) }, button, shape = RoundedCornerShape(14.dp)) { Text(text("重新开始", "Start over")) }
         }
     }
 }

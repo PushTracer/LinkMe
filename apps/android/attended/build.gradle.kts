@@ -11,9 +11,11 @@ android {
         applicationId = "com.linkme.attended"
         minSdk = 29
         targetSdk = 35
-        versionName = "2.0.0-alpha.2"
-        versionCode = 200002
-        ndk { abiFilters += listOf("arm64-v8a") }
+        versionName = "2.0.0-alpha.3"
+        versionCode = 200003
+        val abi = providers.gradleProperty("linkmeAbi").getOrElse("arm64-v8a")
+        require(abi in setOf("arm64-v8a", "x86_64")) { "Unsupported LinkMe preview ABI" }
+        ndk { abiFilters += listOf(abi) }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

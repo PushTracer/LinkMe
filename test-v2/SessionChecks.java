@@ -60,8 +60,75 @@ public final class SessionChecks {
         expect(gate.reset(0).state,12);
         System.out.println("ANDROID_PRESENTER_OK");
     }
+    private Gate.Snapshot verified(Gate model, long now) {
+        Gate.Snapshot s = model.snapshot();
+        s = model.action(s, Gate.HOST, Gate.INVITE, now);
+        s = model.action(s, Gate.VIEWER, Gate.JOIN, now+1);
+        s = model.action(s, Gate.HOST, Gate.ACCEPT, now+2);
+        s = model.action(s, Gate.VIEWER, Gate.VIEWER_OK, now+3);
+        expect(model.preview(s, now+3).state, 5);
+        if (model.snapshot().previewing()) throw new AssertionError("Premature draft");
+        s = model.action(s, Gate.HOST, Gate.HOST_OK, now+4);
+        expect(s.state, 6);
+        return s;
+    }
+    private static void hidden(Gate.Snapshot s) {
+        if (s.previewing() || s.viewerVisible() || s.previewRemaining != 0)
+            throw new AssertionError("Expected a clean view");
+    }
+    private void drafts() {
+        try (Gate g = new Gate()) {
+            Gate.Snapshot ready = verified(g, 0);
+            hidden(g.apply(ready.generation, Gate.HOST, Gate.START, 5));
+            hidden(g.confirm(ready, 6));
+            Gate.Snapshot draft1 = g.preview(ready, 10);
+            if (!draft1.previewing() || draft1.viewerVisible() || draft1.previewRemaining != 30000)
+                throw new AssertionError("Local-only draft required");
+            expect((int)g.preview(draft1, 100).previewRemaining, 29910);
+            hidden(g.cancel(draft1, 101));
+            hidden(g.confirm(draft1, 102));
+            Gate.Snapshot draft2 = g.preview(g.snapshot(), 200);
+            if (!g.confirm(draft1, 210).previewing()) throw new AssertionError("Old confirm won");
+            if (!g.cancel(draft1, 220).previewing()) throw new AssertionError("Old cancel won");
+            hidden(g.confirm(draft2, 30200));
+            if (!g.snapshot().previewTimedOut) throw new AssertionError("Draft deadline");
+            Gate.Snapshot draft3 = g.preview(g.snapshot(), 30201);
+            Gate.Snapshot live = g.confirm(draft3, 30202);
+            if (!live.viewerVisible() || live.previewing()) throw new AssertionError("View not shown");
+            hidden(g.action(live, Gate.HOST, Gate.PAUSE, 30203));
+            hidden(g.confirm(draft3, 30204));
+            Gate.Snapshot draft4 = g.preview(g.snapshot(), 30205);
+            expect(g.background(30206).state, 12);
+            hidden(g.confirm(draft4, 30207));
+            g.reset(draft4.generation);
+            Gate.Snapshot replacement = verified(g, 30208);
+            hidden(g.confirm(draft4, 30215));
+            expect(g.action(draft4, Gate.HOST, Gate.END, 30216).state, 6);
+            Gate.Snapshot pending = g.preview(replacement, 30217);
+            expect(g.action(replacement, Gate.HOST, Gate.END, 30218).state, 8);
+            hidden(g.confirm(pending, 30219));
+        }
+        try (Gate g = new Gate()) {
+            Gate.Snapshot ready = verified(g, 0);
+            Gate.Snapshot draft = g.preview(ready, 1800000);
+            expect((int)draft.previewRemaining, 4);
+            expect(g.confirm(draft, 1800004).state, 10);
+            hidden(g.snapshot());
+        }
+        try (Gate g = new Gate()) {
+            Gate.Snapshot draft = g.preview(verified(g, 0), 100);
+            expect(g.confirm(draft, 99).state, 12);
+            hidden(g.snapshot());
+        }
+        try (Gate g = new Gate()) {
+            Gate.Snapshot draft = g.preview(verified(g, 0), 100);
+            g.close();
+            hidden(g.confirm(draft, 110));
+        }
+        System.out.println("ANDROID_DRAFT_CONSENT_OK");
+    }
     private void run() {
-        lifecycle();presenter();
+        lifecycle();presenter();drafts();
         int state=0;
         state=expect(step(state,0,0),1);
         state=expect(step(state,1,1),2);
