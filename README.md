@@ -67,6 +67,10 @@ Android 需要 JDK 17、Gradle 8.9、Android SDK 35、Build Tools 35.0.0、NDK 2
 
 要验证对前一份调试包的升级条件，请保留同一套项目专用调试构建目录，并向 Android 构建命令添加 `--previous-apk <上一份调试包路径>`。可使用环境变量 `LINKME_PREVIEW_HOME` 指向独立的预演调试目录，不得放入正式签名或提交该目录。脚本核对应用 ID、签名证书和递增版本号，不会自动安装；静态核对不代表在设备上升级成功。
 
+## 桌面便携版回退
+
+[离线升级与回退](docs/upgrades.md) 支持在独立目录核对和选择两份已验证的 Windows 或 Linux 构建。只返回路径，不下载、不自动执行。需要独立可信的校验值，不能代替正式签名和系统安装。
+
 ## 代码结构
 
 - [linkme-session](crates/linkme-session/src/lib.rs)：授权与撤销的纯状态机；不执行网络、设备或文件操作。
