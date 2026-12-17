@@ -141,6 +141,7 @@ async fn asset(State(s): State<Arc<Server>>, uri: Uri, headers: HeaderMap) -> Re
         "/app.mjs" => ("text/javascript; charset=utf-8", page!("app.mjs")),
         "/capture.mjs" => ("text/javascript; charset=utf-8", page!("capture.mjs")),
         "/locale.mjs" => ("text/javascript; charset=utf-8", page!("locale.mjs")),
+        "/quality.mjs" => ("text/javascript; charset=utf-8", page!("quality.mjs")),
         "/peer.mjs" => ("text/javascript; charset=utf-8", page!("peer.mjs")),
         _ => return harden(StatusCode::NOT_FOUND.into_response()),
     };

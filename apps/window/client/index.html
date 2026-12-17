@@ -57,6 +57,14 @@
 <aside><div class="labelrow"><h3 data-t="chat">会话消息</h3><span id="channelBadge" class="badge">WebRTC</span></div>
 <div id="messages" role="log" aria-live="polite"></div><form id="chatForm"><label for="chat" data-t="message">发送消息</label><div class="inline"><input type="text" id="chat" maxlength="400" autocomplete="off" required><button id="send" data-t="send">发送</button></div></form>
 </aside></div>
+<details id="qualityPanel" class="qualityPanel" hidden>
+<summary data-t="viewStats">查看播放情况</summary>
+<dl><div><dt data-t="firstFrame">首帧等待</dt><dd id="firstFrame">—</dd></div>
+<div><dt data-t="observedFrames">已观察到的帧</dt><dd id="observedFrames">—</dd></div>
+<div><dt data-t="renderRate">最近帧率</dt><dd id="renderRate">—</dd></div></dl>
+<p id="quietNote" class="muted" data-t="quiet" hidden></p>
+<p class="muted" data-t="viewStatsHint"></p>
+</details>
 <p class="muted" data-t="privacy">会话结束后，此页面清除消息和邀请码。请勿分享敏感窗口。</p></section>
 <div id="notice" role="status" aria-live="polite" hidden></div>
 <footer><span data-t="localHint">仅供本机双窗口验证 · 不连接外部中继</span><details><summary data-t="test">如何试用？</summary><p data-t="testHint">在同一台电脑的两个窗口中打开此页。一个创建邀请，另一个输入邀请码并请求加入。核对安全码后，选择“预览测试画面”，再确认分享即可体验，不必分享真实屏幕。</p></details></footer>

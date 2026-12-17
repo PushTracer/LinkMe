@@ -130,7 +130,11 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
         .trim_start_matches("http://")
         .trim_end_matches('/')
         .to_owned();
-    for (path, status) in [("/", "200"), ("/not-a-file", "404")] {
+    for (path, status) in [
+        ("/", "200"),
+        ("/quality.mjs", "200"),
+        ("/not-a-file", "404"),
+    ] {
         let mut socket = std::net::TcpStream::connect(&addr).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(3)))
@@ -144,10 +148,71 @@ fn embedded_landing_and_404_are_hardened_and_shutdown_releases_listener() {
         socket.read_to_string(&mut response).unwrap();
         assert!(response.starts_with(&format!("HTTP/1.1 {status}")));
         assert!(response.contains("frame-ancestors 'none'"));
-        if status == "200" {
+        if path == "/" {
             assert!(response.contains("LinkMe"));
+        }
+        if path == "/quality.mjs" {
+            assert!(response.contains("export class FrameWindow"));
+            assert!(response.contains("text/javascript"));
         }
     }
     drop(service);
     assert!(std::net::TcpStream::connect(&addr).is_err());
+}
+
+#[test]
+fn eight_live_reviews_keep_independent_leases_and_absolute_limits() {
+    let mut db = Rooms::default();
+    let mut ids = Vec::new();
+    for n in 0..8 {
+        let a = db
+            .act(0, "", "create", json!({"name":format!("host {n}")}))
+            .unwrap();
+        let b = db
+            .act(
+                0,
+                "",
+                "join",
+                json!({"code":a["code"],"name":format!("viewer {n}")}),
+            )
+            .unwrap();
+        let host = a["token"].as_str().unwrap().to_owned();
+        let viewer = b["token"].as_str().unwrap().to_owned();
+        db.act(0, &host, "accept", json!({})).unwrap();
+        db.act(0, &host, "signal", signal("offer")).unwrap();
+        db.act(0, &viewer, "signal", signal("answer")).unwrap();
+        db.act(0, &viewer, "confirm", json!({})).unwrap();
+        db.act(0, &host, "confirm", json!({})).unwrap();
+        ids.push((host, viewer));
+    }
+    assert_eq!(
+        db.act(1, "", "create", json!({"name":"ninth"})),
+        Err(Error(503, "capacity"))
+    );
+    for now in (5000..1_800_000_u64).step_by(5000) {
+        for (n, (host, viewer)) in ids.iter().enumerate() {
+            let a = db.act(now, host, "poll", json!({})).unwrap();
+            let b = db.act(now, viewer, "poll", json!({})).unwrap();
+            assert_eq!(a["peer"], format!("viewer {n}"));
+            assert_eq!(b["peer"], format!("host {n}"));
+            assert_eq!(a["state"], "active");
+            assert_eq!(b["state"], "active");
+            assert_eq!(a["remaining"], 1_800_000 - now);
+            assert_eq!(b["remaining"], 1_800_000 - now);
+            assert!(a["signal"].is_null() && b["signal"].is_null());
+        }
+    }
+    for (host, viewer) in ids {
+        assert_eq!(
+            db.act(1_800_000, &host, "poll", json!({})),
+            Err(Error(410, "ended"))
+        );
+        assert_eq!(
+            db.act(1_800_000, &viewer, "poll", json!({})),
+            Err(Error(410, "ended"))
+        );
+    }
+    assert!(db
+        .act(1_800_000, "", "create", json!({"name":"new"}))
+        .is_ok());
 }

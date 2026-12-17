@@ -125,6 +125,34 @@ def main():
             host.locator('#demo').click()
             host.locator('#publish').click()
             frame_ready(host,True);frame_ready(viewer)
+            expect(host.locator('#qualityPanel')).not_to_be_visible()
+            expect(viewer.locator('#qualityPanel')).to_be_visible()
+            viewer.locator('#qualityPanel summary').click()
+            viewer.wait_for_function("""() => {
+                const read = k => document.getElementById(k).textContent;
+                return read('firstFrame').endsWith(' ms') && Number(read('observedFrames')) >= 3 &&
+                       read('renderRate').endsWith(' fps');
+            }""",timeout=8000)
+            assert viewer.locator('#frame').get_attribute('role')=='button'
+            viewer.locator('#frame').focus();viewer.keyboard.press('Enter')
+            expect(host.locator('#marks')).to_be_visible(timeout=3000)
+            expect(host.locator('#marks')).not_to_be_visible(timeout=4000)
+            viewer.keyboard.press('Space')
+            expect(host.locator('#marks')).to_be_visible(timeout=3000)
+            expect(host.locator('#marks')).not_to_be_visible(timeout=4000)
+            viewer.emulate_media(color_scheme="dark", reduced_motion="reduce")
+            viewer.locator('#lang').click()
+            expect(viewer.locator('#qualityPanel summary')).to_have_text('Playback details')
+            expect(viewer.locator('#messages .event').first).to_have_text('Both confirmed · This session only')
+            for size in (320,390,760):
+                viewer.set_viewport_size({'width':size,'height':800})
+                no_overflow(viewer)
+            snap(viewer,'02-night-playback')
+            viewer.set_viewport_size({'width':410,'height':850})
+            viewer.locator('#lang').click()
+            viewer.emulate_media(color_scheme="light", reduced_motion="no-preference")
+            expect(viewer.locator('#messages .event').first).to_have_text('双方已确认 · 仅本次有效')
+            print('LOCAL_RENDER_STATS_AND_KEYBOARD_MARKS_OK',flush=True)
             print('PRIVATE_PREVIEW_AND_DISCARD_OK',flush=True)
             malicious='<sample>text only</sample>'
             viewer.locator('#chat').fill(malicious)
@@ -140,6 +168,12 @@ def main():
             host.keyboard.press('Escape')
             for pg in host,viewer: expect(pg.locator('#screen')).not_to_be_visible()
             assert viewer.evaluate("() => !document.querySelector('#screen').srcObject")
+            expect(viewer.locator('#qualityPanel')).not_to_be_visible()
+            assert viewer.locator('#frame').get_attribute('role') is None
+            assert viewer.locator('#qualityPanel').get_attribute('open') is None
+            for metric in ('firstFrame','observedFrames','renderRate'):
+                assert viewer.locator('#'+metric).text_content()==''
+            print('RECEIVER_STATS_REVOKED_OK',flush=True)
             host.locator('#demo').click();host.locator('#publish').click();frame_ready(viewer)
             host.locator('#end').click()
             for pg in host,viewer:

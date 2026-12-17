@@ -1,4 +1,10 @@
 const copy={
+  viewStats:['查看播放情况','Playback details'],firstFrame:['首帧等待','First frame wait'],
+  observedFrames:['已观察到的帧','Observed frames'],renderRate:['最近帧率','Recent frame rate'],
+  quiet:['最近几秒没有新画面。静态内容或页面在后台也可能出现这种情况。','No recent frames. A static view or a background tab can also cause this.'],
+  viewStatsHint:['仅统计本次观看窗口实际观察到的画面。首帧从接入本地播放器开始计时。未知值显示为「—」，不代表网络速度。停止展示即清除。','Only frames observed by this viewer in the current share. Timing starts at the local player. A dash means unavailable. This is not a network speed test. Stops clear these counts.'],
+  markCenter:['视频画面。按回车或空格标记中心，或在画面上点击标记。','Video. Use Enter or Space to mark the center, or click a location.'],
+  draftLeft:['本地预览剩余','Private preview left'],
   brand:['LinkMe','LinkMe'],desk:['只读协助','View-only assistance'],local:['本机验证版','Local lab'],
   eyebrow:['01 · 连接','01 · CONNECT'],headline:['一起看，随时停。','Share on your terms.'],lead:['输入一次性邀请码，经双方确认后，再由分享者选择要展示的窗口。','Use a one-time invitation, verify each other, then choose a window to share.'],
   host:['分享一个窗口','Share one window'],hostBody:['仅在我同意后，对方才能观看。对方不能操作我的设备。','You decide when to share. The viewer cannot operate your device.'],
