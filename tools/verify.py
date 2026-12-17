@@ -31,8 +31,10 @@ def main():
         if not sys.platform.startswith("linux"):
             raise SystemExit("--jni expects Linux and a JDK.")
         run("cargo", "build", "--locked", *net, "-p", "linkme-session", "--features", "jni-check")
-        run("javac", "-d", str(out), "test-v2/Gate.java")
-        run("java", "-cp", str(out), "com.linkme.attended.Gate", str(out / "debug" / "liblinkme_session.so"))
+        run("javac", "-d", str(out),
+            "apps/android/attended/src/main/java/com/linkme/attended/Gate.java",
+            "test-v2/SessionChecks.java")
+        run("java", "-cp", str(out), "com.linkme.attended.SessionChecks", str(out / "debug" / "liblinkme_session.so"))
     print("LINKME_CHECK_OK")
 
 

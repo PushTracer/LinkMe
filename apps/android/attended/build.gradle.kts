@@ -11,8 +11,8 @@ android {
         applicationId = "com.linkme.attended"
         minSdk = 29
         targetSdk = 35
-        versionName = "2.0.0-alpha.1"
-        versionCode = 200001
+        versionName = "2.0.0-alpha.2"
+        versionCode = 200002
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     compileOptions {

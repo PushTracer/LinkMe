@@ -2,13 +2,13 @@
 
 **先核对，再分享，随时停止。** 在一台电脑上打开两个 LinkMe 窗口，就能体验邀请、核对、分享和临时标注。两个进程通过本机 QUIC 传输真实的合成图块，不录制你的桌面。
 
-桌面端是 alpha.2，Android 仍为 alpha.1 离线预演。**此版本不能连接另一台设备，不是远程控制正式版。**
+桌面端与 Android 均为 alpha.2。Android 仍是独立的离线预演。**此版本不能连接另一台设备，不是远程控制正式版。**
 
 | 入口 | 可以做什么 | 限制 |
 | --- | --- | --- |
 | Windows / Linux · 双窗口 | 一次性邀请、双方核对、动态测试图、临时标记、暂停、撤销 | 仅本机回环；没有屏幕捕获、设备操作或远程命令 |
 | Windows / Linux · 单窗预演 | 用一个窗口演练双方操作，查看本机往返时间 | 往返时间不是公网或中国区域测速 |
-| Android 手机 / 平板 | 原生 Compose 布局、Rust JNI 状态转换、离开前台撤销 | 仅 arm64 离线预演，未申请网络权限 |
+| Android 手机 / 平板 | 中英文 Compose 布局、合成图触控标记、共用 Rust 授权时限、离开前台撤销 | 仅 arm64 离线预演，未申请网络权限 |
 
 ## 试一次双窗口协作
 
@@ -51,6 +51,8 @@ python3 tools/build_android.py
 ```
 
 Android 需要 JDK 17、Gradle 8.9、Android SDK 35、Build Tools 35.0.0、NDK 26.3.11579264，并设置 `ANDROID_HOME`。可用 `--gradle` 指定 Gradle 路径，`--cn-mirror` 显式选择公开 Maven 镜像；依赖已缓存时两条 Python 命令均可加 `--offline`。构建脚本会检查包名、签名、APK 内容及系统权限，不会安装到设备。调试包位于 `apps/android/attended/build/outputs/apk/debug/attended-debug.apk`。
+
+要验证对前一份调试包的升级条件，请保留同一套项目专用调试构建目录，并向 Android 构建命令添加 `--previous-apk <上一份调试包路径>`。可使用环境变量 `LINKME_PREVIEW_HOME` 指向独立的预演调试目录，不得放入正式签名或提交该目录。脚本核对应用 ID、签名证书和递增版本号，不会自动安装；静态核对不代表在设备上升级成功。
 
 ## 代码结构
 

@@ -6,6 +6,7 @@ This script neither installs software nor touches a connected Android device.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,11 +20,25 @@ TARGET = "aarch64-linux-android"
 LIB = "liblinkme_session.so"
 
 
+def identity(apk, tools, env):
+    """Use only public package metadata; do not open key files or print digests."""
+    signer = subprocess.check_output([str(tools / "apksigner"), "verify", "--print-certs",
+                                      str(apk)], env=env).decode()
+    certs = sorted(re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$",
+                              signer, re.MULTILINE))
+    meta = subprocess.check_output([str(tools / "aapt"), "dump", "badging", str(apk)], env=env).decode()
+    package = re.search(r"^package: name='([^']+)' versionCode='(\d+)'", meta)
+    if not package or not certs or package[1] != "com.linkme.attended":
+        raise SystemExit("Missing or unexpected preview package identity.")
+    return certs, int(package[2])
+
+
 def build():
     parser = argparse.ArgumentParser(description="Build and verify LinkMe Android preview")
     parser.add_argument("--offline", action="store_true", help="require cached crates and Maven dependencies")
     parser.add_argument("--cn-mirror", action="store_true", help="opt into the public Maven mirror in settings.gradle.kts")
     parser.add_argument("--gradle", default="gradle")
+    parser.add_argument("--previous-apk", type=Path, help="compare package, signer and increasing version code")
     opt = parser.parse_args()
     if not sys.platform.startswith("linux"):
         raise SystemExit("This helper currently supports Linux x86_64 build hosts.")
@@ -43,8 +58,8 @@ def build():
     env["CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"] = str(compiler)
     target = ROOT / "target" / "android"
     target.mkdir(parents=True, exist_ok=True)
-    profile = target / "debug-profile"
-    profile.mkdir(exist_ok=True)
+    profile = Path(env.get("LINKME_PREVIEW_HOME", target / "debug-profile")).resolve()
+    profile.mkdir(exist_ok=True, parents=True, mode=0o700)
     env["ANDROID_USER_HOME"] = str(profile)
     env["CARGO_TARGET_DIR"] = str(target)
     offline = ["--offline"] if opt.offline else []
@@ -57,13 +72,26 @@ def build():
     subprocess.run([opt.gradle, "--no-daemon", "--max-workers=3", "--console=plain",
                     *offline, *mirrors, ":attended:assembleDebug"], cwd=ANDROID, env=env, check=True)
     apk = APP / "build" / "outputs" / "apk" / "debug" / "attended-debug.apk"
-    subprocess.run([str(tools / "apksigner"), "verify", str(apk)], check=True, env=env)
+    certs, version = identity(apk, tools, env)
+    if opt.previous_apk:
+        earlier_certs, earlier_version = identity(opt.previous_apk.resolve(), tools, env)
+        if earlier_certs != certs or earlier_version >= version:
+            raise SystemExit("Preview is not an in-place update: signer or version mismatch.")
+        print("PREVIEW_IDENTITY_OK", earlier_version, version)
     permissions = subprocess.check_output([str(tools / "aapt"), "dump", "permissions", str(apk)], env=env).decode()
-    if "package: com.linkme.attended" not in permissions or "android.permission." in permissions:
+    requested = set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", permissions))
+    allowed = {"com.linkme.attended.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+    if "package: com.linkme.attended" not in permissions or requested - allowed or "android.permission." in permissions:
         raise SystemExit("Unexpected package or Android system permission in preview.")
     with zipfile.ZipFile(apk) as archive:
         if archive.testzip() or "lib/arm64-v8a/" + LIB not in archive.namelist():
             raise SystemExit("Corrupt archive or missing session library.")
+        lib = archive.read("lib/arm64-v8a/" + LIB)
+        if lib != (target / TARGET / "release" / LIB).read_bytes():
+            raise SystemExit("Packaged JNI library does not match this build.")
+        for fn in ("open", "update", "dispose", "step"):
+            if ("Java_com_linkme_attended_Gate_" + fn).encode() not in lib:
+                raise SystemExit("Missing JNI entry point.")
     print("PREVIEW_APK_OK", apk.relative_to(ROOT))
 
 

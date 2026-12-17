@@ -4,6 +4,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod diagnostics;
+#[cfg(any(test, target_os = "android", feature = "jni-check"))]
+mod mobile;
 pub mod preferences;
 
 use std::collections::VecDeque;
@@ -247,8 +249,7 @@ impl Session {
     }
 }
 
-// Stateless Android bridge for rendering and testing the offline rehearsal.
-// Never use caller-provided integers as authorization for a real transport.
+// The stateless helper is for policy parity tests, not session authority.
 pub fn transition_code(state: i32, actor: i32, event: i32) -> i32 {
     let Some(s) = STATES.get(state as usize) else {
         return -1;
