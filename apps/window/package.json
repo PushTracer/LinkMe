@@ -12,6 +12,7 @@
     "test:soak": "python test/soak.py",
     "test:lifetime": "python test/lifetime.py",
     "test:capabilities": "python test/capabilities.py",
-    "test:region": "python test/region.py"
+    "test:region": "python test/region.py",
+    "test:invitations": "python test/invitations.py"
   }
 }

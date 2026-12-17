@@ -89,6 +89,34 @@ def exercise(pages, errors, lower, upper, *, launcher):
     print("GRANT_CLEARED", round(elapsed, 2), "samples", count, "observed", previous, flush=True)
 
 
+def require_refusal(url):
+    # Only the exact loopback address returned by our own test process.
+    endpoint = urlsplit(url)
+    assert endpoint.hostname == "127.0.0.1" and endpoint.port
+    # A closed Windows loopback socket can take over two seconds to return
+    # WSAECONNREFUSED. A timeout, any other code, or a live listener MUST fail.
+    with socket.socket() as sock:
+        sock.settimeout(6)
+        started = time.monotonic()
+        code = sock.connect_ex((endpoint.hostname, endpoint.port))
+        delay = time.monotonic() - started
+        print("LISTENER_RESULT", code, "elapsed", round(delay, 3), flush=True)
+        assert code in (errno.ECONNREFUSED, 10061), "Listener closure was not verified"
+
+
+def check_shutdown():
+    if not __debug__:
+        raise RuntimeError("Leave verification assertions on.")
+    with local_server() as (url, _):
+        endpoint = urlsplit(url)
+        assert endpoint.hostname == "127.0.0.1" and endpoint.port
+        # First verify the SAME endpoint was accepting local connections.
+        with socket.create_connection((endpoint.hostname, endpoint.port), timeout=3):
+            pass
+    require_refusal(url)
+    print("MANUAL_EXIT_LISTENER_CLOSED", flush=True)
+
+
 def run(wall_clock):
     if not __debug__:
         raise RuntimeError("Leave test assertions on.")
@@ -122,13 +150,8 @@ def run(wall_clock):
                 exercise(pages, errors, 860, 900, launcher=True)
                 elapsed = time.monotonic() - launch
                 assert 2694 <= elapsed <= 2708
-                # Only the exact loopback address returned by this test process.
-                endpoint = urlsplit(url)
-                assert endpoint.hostname == "127.0.0.1" and endpoint.port
                 pages[0].wait_for_timeout(1500)
-                with socket.socket() as sock:
-                    sock.settimeout(2)
-                    assert sock.connect_ex((endpoint.hostname, endpoint.port)) in (errno.ECONNREFUSED, 10061)
+                require_refusal(url)
                 print("WALL_CLOCK_BOTH_CLEARED_LISTENER_CLOSED", round(elapsed, 2), flush=True)
             else:
                 exercise(pages, errors, 10, 20, launcher=True)
@@ -144,5 +167,11 @@ def run(wall_clock):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wall-clock", action="store_true")
-    run(parser.parse_args().wall_clock)
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--wall-clock", action="store_true")
+    cases.add_argument("--manual-close", action="store_true")
+    options = parser.parse_args()
+    if options.manual_close:
+        check_shutdown()
+    else:
+        run(options.wall_clock)
