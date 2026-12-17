@@ -1,7 +1,7 @@
 //! Drive egui through actual widget clicks, paste and Escape in two independent
 //! contexts. No OS display, clipboard, simulated keyboard driver or user data.
 use super::*;
-use crate::Preview;
+use crate::{Language, Preview};
 use egui::{
     Context, Event as UiEvent, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape,
 };
@@ -17,7 +17,7 @@ impl Window {
         Self {
             ctx: Context::default(),
             app: Preview {
-                english,
+                language: Language::with_fonts(english),
                 ..Default::default()
             },
             width,
@@ -181,5 +181,139 @@ fn native_window_companion_starts_only_after_click_and_stops() {
         assert!(preview.url().starts_with("http://127.0.0.1:"));
         window.click(end);
         assert!(window.app.window.is_none());
+    }
+}
+
+fn check_english_landing(window: &mut Window, expecting_tip: bool) {
+    window.draw(vec![]);
+    let shapes = window.draw(vec![]).shapes;
+    let mut found_tip = false;
+    let mut heading = Vec::new();
+    for shape in shapes {
+        let Shape::Text(label) = shape.shape else {
+            continue;
+        };
+        let text = label.galley.text();
+        assert!(!text.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)));
+        found_tip |= text.starts_with("Chinese needs a supported font.");
+        if [
+            "LinkMe",
+            "Language",
+            "Close tip",
+            "Rehearsal",
+            "Local only",
+            "  2.0  /  Local preview",
+        ]
+        .contains(&text)
+        {
+            let rect = Rect::from_min_size(label.pos, label.galley.size());
+            assert!(
+                shape.clip_rect.expand(1.).contains_rect(rect),
+                "clipped: {text}"
+            );
+            assert!(
+                !heading.iter().any(|r: &Rect| r.intersects(rect)),
+                "overlap: {text}"
+            );
+            heading.push(rect);
+        }
+    }
+    assert_eq!(heading.len(), 4);
+    assert_eq!(found_tip, expecting_tip);
+}
+
+#[test]
+fn missing_chinese_font_keeps_labels_readable_and_cannot_start_a_session() {
+    for width in [460., 550., 580., 960.] {
+        let mut window = Window::new(true, width);
+        window.app.language = Language::EnglishOnly;
+        check_english_landing(&mut window, false);
+        window.click("Language");
+        check_english_landing(&mut window, true);
+        window.click("Close tip");
+        check_english_landing(&mut window, false);
+        assert!(window.app.window.is_none());
+        assert!(!window.app.pair_panel.busy());
+        assert_eq!(window.app.gate.state(), State::Idle);
+    }
+}
+
+#[test]
+fn switching_language_in_a_pending_invite_keeps_the_same_pending_consent() {
+    let mut window = Window::new(true, 460.);
+    window.click("Create one-time invitation");
+    window.state(State::Invited);
+    let original = window
+        .app
+        .pair_panel
+        .pair
+        .as_ref()
+        .unwrap()
+        .view()
+        .invitation;
+    assert!(original.is_some());
+    window.click("中文");
+    window.control("等待另一扇窗口");
+    window.click("EN");
+    window.control("Waiting for the second window");
+    let view = window.app.pair_panel.pair.as_ref().unwrap().view();
+    assert_eq!(view.state, State::Invited);
+    assert!(view.picture.is_none() && view.digits.is_none());
+    // Never include an invitation, even a synthetic one, in assertion output.
+    assert!(view.invitation == original);
+    window.click("End session");
+    assert!(!window.app.pair_panel.busy());
+}
+
+#[test]
+fn real_local_font_choice_and_consent_labels_render_at_two_pixel_scales() {
+    for width in [460., 1050.] {
+        for scale in [1., 1.5] {
+            let mut window = Window::new(true, width);
+            window.app.language = crate::typography::setup_typography(&window.ctx);
+            window.ctx.set_pixels_per_point(scale);
+            let available = window.app.language == Language::Chinese;
+            window.draw(vec![]);
+            let rendered = window.draw(vec![]);
+            assert!((rendered.pixels_per_point - scale).abs() < 0.01);
+            let mut checked = 0;
+            for shape in &rendered.shapes {
+                if let Shape::Text(label) = &shape.shape {
+                    let text = label.galley.text();
+                    if text == "创建一次性邀请" || text == "Create one-time invitation" {
+                        checked += 1;
+                        let rect = Rect::from_min_size(label.pos, label.galley.size());
+                        assert!(shape.clip_rect.expand(1.).contains_rect(rect));
+                    }
+                    if available {
+                        window.ctx.fonts(|fonts| {
+                            let id = egui::FontId::proportional(15.);
+                            for ch in text.chars().filter(|ch| !ch.is_ascii_whitespace()) {
+                                assert!(fonts.has_glyph(&id, ch), "unavailable label glyph: {ch}");
+                            }
+                        });
+                    }
+                }
+            }
+            assert_eq!(checked, 1);
+            let meshes = window
+                .ctx
+                .tessellate(rendered.shapes, rendered.pixels_per_point);
+            assert!(!meshes.is_empty());
+            for shape in meshes {
+                if let egui::epaint::Primitive::Mesh(mesh) = shape.primitive {
+                    assert!(mesh.is_valid());
+                    assert!(mesh.vertices.iter().all(|vertex| vertex.pos.is_finite()));
+                }
+            }
+            if available {
+                window.click("EN");
+                window.control("Create one-time invitation");
+                window.click("中文");
+                window.control("创建一次性邀请");
+            } else {
+                check_english_landing(&mut window, false);
+            }
+        }
     }
 }

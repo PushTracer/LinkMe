@@ -10,6 +10,7 @@ use std::{
 };
 mod pairing;
 mod typography;
+use typography::Language;
 
 const INK: Color = Color::from_rgb(15, 61, 53);
 const MINT: Color = Color::from_rgb(188, 247, 158);
@@ -53,7 +54,7 @@ struct Preview {
     start: Instant,
     seq: u64,
     gate: Session,
-    english: bool,
+    language: Language,
     receiver: Option<Check>,
     result: Option<Result<Report, ()>>,
 }
@@ -68,7 +69,7 @@ impl Default for Preview {
             start: Instant::now(),
             seq: 1,
             gate: Session::new(1),
-            english: false,
+            language: Language::default(),
             receiver: None,
             result: None,
         }
@@ -183,7 +184,7 @@ impl Preview {
         use Actor::*;
         use Event::*;
         use State::*;
-        let en = self.english;
+        let en = self.language.english();
         let state = self.gate.state();
         frame(Color::WHITE).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -300,7 +301,7 @@ impl Preview {
         });
     }
     fn view(&mut self, ui: &mut egui::Ui) {
-        let en = self.english;
+        let en = self.language.english();
         let visible = self
             .gate
             .authorize(self.seq, Capability::ViewSample, self.now());
@@ -339,7 +340,7 @@ impl Preview {
     }
 
     fn browser_mode(&mut self, ui: &mut egui::Ui) {
-        let en = self.english;
+        let en = self.language.english();
         if let Some(w) = self.window.as_ref().filter(|w| !w.running()) {
             self.window_expired = w.remaining_ms() == 0;
             self.window_failed = !self.window_expired;
@@ -421,6 +422,45 @@ impl Preview {
             }
         }
     }
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let en = self.language.english();
+        let compact = ui.available_width() < 520.;
+        ui.horizontal(|ui| {
+            ui.label(Text::new("LinkMe").size(25.).strong().color(INK));
+            let subtitle = if compact {
+                label(en, "本机预览", "Local only")
+            } else {
+                label(en, "  2.0  /  本机验证版", "  2.0  /  Local preview")
+            };
+            ui.label(Text::new(subtitle).size(14.).color(GREEN));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(self.language.button()).clicked() {
+                    self.language.toggle();
+                    ui.ctx().request_repaint();
+                }
+                let can_switch = self.window.is_none()
+                    && !self.pair_panel.busy()
+                    && (self.gate.state() == State::Idle || self.gate.state().closed())
+                    && self.receiver.is_none();
+                let switch = if self.pair_mode {
+                    label(en, "单窗预演", "Rehearsal")
+                } else {
+                    label(en, "双窗协作", "Two windows")
+                };
+                if ui
+                    .add_enabled(can_switch, egui::Button::new(switch))
+                    .clicked()
+                {
+                    self.reset();
+                    self.pair_mode = !self.pair_mode;
+                }
+            });
+        });
+        if let Some(text) = self.language.tip() {
+            ui.add_space(8.);
+            ui.label(Text::new(text).color(GRAY).size(14.));
+        }
+    }
     fn render(&mut self, ctx: &egui::Context) {
         self.tick();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape))
@@ -428,20 +468,11 @@ impl Preview {
         {
             self.event(Actor::Host, Event::Pause);
         }
-        let en = self.english;
+        let en = self.language.english();
         egui::CentralPanel::default().frame(egui::Frame::none().fill(LIGHT).inner_margin(26.)).show(ctx,|ui|{
             egui::ScrollArea::vertical().show(ui,|ui|{
                 ui.set_max_width(ui.available_width().min(1220.));
-                ui.horizontal(|ui|{
-                    ui.label(Text::new("LinkMe").size(25.).strong().color(INK));
-                    ui.label(Text::new(label(en,"  2.0  /  本机验证版","  2.0  /  Local preview")).size(14.).color(GREEN));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                        if ui.button(if en{"中文"}else{"EN"}).clicked(){self.english= !en;}
-                        let can_switch = self.window.is_none() && !self.pair_panel.busy() && (self.gate.state()==State::Idle || self.gate.state().closed()) && self.receiver.is_none();
-                        let switch=if self.pair_mode{label(en,"单窗预演","Rehearsal")}else{label(en,"双窗协作","Two windows")};
-                        if ui.add_enabled(can_switch,egui::Button::new(switch)).clicked(){self.reset();self.pair_mode= !self.pair_mode;}
-                    });
-                });
+                self.header(ui);
                 ui.add_space(18.);
                 if self.pair_mode{self.browser_mode(ui);return;}
                 ui.label(Text::new(title(self.gate.state(),en)).size(34.).strong().color(INK));
@@ -527,9 +558,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
-            let cjk = typography::setup_typography(&cc.egui_ctx);
+            let language = typography::setup_typography(&cc.egui_ctx);
             let model = Preview {
-                english: !cjk,
+                language,
                 ..Default::default()
             };
             Ok(Box::new(model))
@@ -560,7 +591,7 @@ mod tests {
         for en in [false, true] {
             for width in [460., 850., 1366.] {
                 app.reset();
-                app.english = en;
+                app.language = Language::with_fonts(en);
                 draw(&mut app, width);
                 for (a, e) in [
                     (Actor::Host, Event::Invite),
@@ -582,7 +613,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = Preview::default();
         for en in [false, true] {
-            app.english = en;
+            app.language = Language::with_fonts(en);
             for w in [460., 850., 1366.] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -605,7 +636,7 @@ mod tests {
             ..Default::default()
         };
         for en in [false, true] {
-            app.english = en;
+            app.language = Language::with_fonts(en);
             for w in [460., 1050.] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
