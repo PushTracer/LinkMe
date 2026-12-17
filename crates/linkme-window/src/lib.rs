@@ -12,6 +12,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use linkme_session::continuity::Continuity;
 use registry::{Error, Rooms};
 use serde_json::{json, Value};
 use std::{
@@ -28,6 +29,12 @@ use tokio::sync::oneshot;
 // refreshed page or successful confirmation never reopens the local service.
 const PORTAL_MS: u64 = 45 * 60 * 1000;
 
+fn portal_elapsed(elapsed: Option<Duration>) -> u64 {
+    elapsed.map_or(PORTAL_MS, |d| {
+        d.as_millis().min(u128::from(PORTAL_MS)) as u64
+    })
+}
+
 struct Meter {
     slot: u64,
     counts: [u32; 3],
@@ -38,14 +45,14 @@ struct Store {
 }
 struct Server {
     authority: String,
-    started: Instant,
+    clock: Continuity,
     store: Mutex<Store>,
 }
 impl Server {
     fn new(authority: String) -> Self {
         Self {
             authority,
-            started: Instant::now(),
+            clock: Continuity::default(),
             store: Mutex::new(Store {
                 rooms: Rooms::default(),
                 meter: Meter {
@@ -56,7 +63,7 @@ impl Server {
         }
     }
     fn now(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        portal_elapsed(self.clock.elapsed())
     }
     fn origin(&self, headers: &HeaderMap, write: bool) -> bool {
         if headers.get(header::HOST).and_then(|v| v.to_str().ok()) != Some(&self.authority) {
@@ -170,7 +177,7 @@ async fn asset(State(s): State<Arc<Server>>, uri: Uri, headers: HeaderMap) -> Re
 }
 pub struct LocalWindow {
     url: String,
-    started: Instant,
+    clock: Continuity,
     exit: Option<oneshot::Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -186,8 +193,9 @@ impl LocalWindow {
             let _entered = rt.enter();
             tokio::net::TcpListener::from_std(sock)?
         };
+        let started = Instant::now();
         let s = Arc::new(Server::new(addr.to_string()));
-        let started = s.started;
+        let clock = s.clock.clone();
         let app = Router::new()
             .route("/api/{action}", post(api))
             .fallback(get(asset))
@@ -199,6 +207,7 @@ impl LocalWindow {
             .spawn(move || {
                 rt.block_on(async move {
                     let mut tick = tokio::time::interval(Duration::from_secs(1));
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     let deadline = tokio::time::sleep_until(
                         (started + Duration::from_millis(PORTAL_MS)).into(),
                     );
@@ -213,7 +222,9 @@ impl LocalWindow {
                             _=&mut service=>break,
                             _=tick.tick()=>{
                                 let Ok(mut data)=s.store.lock()else{break;};
-                                data.rooms.expire(s.now());
+                                let now=portal_elapsed(s.clock.pulse());
+                                data.rooms.expire(now);
+                                if now>=PORTAL_MS{break;}
                             }
                         }
                     }
@@ -221,7 +232,7 @@ impl LocalWindow {
             })?;
         Ok(Self {
             url: format!("http://{addr}/"),
-            started,
+            clock,
             exit: Some(exit),
             worker: Some(worker),
         })
@@ -230,7 +241,7 @@ impl LocalWindow {
         &self.url
     }
     pub fn remaining_ms(&self) -> u64 {
-        PORTAL_MS.saturating_sub(self.started.elapsed().as_millis() as u64)
+        PORTAL_MS.saturating_sub(portal_elapsed(self.clock.elapsed()))
     }
     pub fn running(&self) -> bool {
         self.remaining_ms() > 0 && self.worker.as_ref().is_some_and(|w| !w.is_finished())
@@ -238,6 +249,7 @@ impl LocalWindow {
 }
 impl Drop for LocalWindow {
     fn drop(&mut self) {
+        self.clock.close();
         if let Some(tx) = self.exit.take() {
             let _ = tx.send(());
         }

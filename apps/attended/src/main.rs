@@ -3,10 +3,10 @@
 
 use eframe::egui::{self, Color32 as Color, RichText as Text, Stroke, Vec2};
 use linkme_local::Report;
-use linkme_session::{Actor, Capability, Event, Session, State};
+use linkme_session::{continuity::Continuity, Actor, Capability, Event, Session, State};
 use std::{
     sync::{mpsc, Arc},
-    time::{Duration, Instant},
+    time::Duration,
 };
 mod pairing;
 mod typography;
@@ -51,7 +51,7 @@ struct Preview {
     window_expired: bool,
     pair_mode: bool,
     pair_panel: pairing::PairPanel,
-    start: Instant,
+    clock: Continuity,
     seq: u64,
     gate: Session,
     language: Language,
@@ -66,7 +66,7 @@ impl Default for Preview {
             window_expired: false,
             pair_mode: true,
             pair_panel: pairing::PairPanel::default(),
-            start: Instant::now(),
+            clock: Continuity::default(),
             seq: 1,
             gate: Session::new(1),
             language: Language::default(),
@@ -77,9 +77,14 @@ impl Default for Preview {
 }
 impl Preview {
     fn now(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        self.clock
+            .elapsed()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .unwrap_or(u64::MAX)
     }
     fn reset(&mut self) {
+        self.clock.close();
+        self.clock = Continuity::default();
         self.seq = self.seq.wrapping_add(1);
         self.gate = Session::new(self.seq);
         self.receiver = None;
@@ -96,8 +101,24 @@ impl Preview {
             let _ = tx.send(linkme_local::self_check().map_err(|_| ()));
         });
     }
+    fn interrupt_rehearsal(&mut self) {
+        // A discontinuity ends the current grant. An idle page may make a
+        // fresh invitation on a subsequent click, never from this callback.
+        self.receiver = None;
+        self.result = None;
+        if self.gate.state() == State::Idle {
+            self.reset();
+        } else if !self.gate.state().closed() {
+            let _ = self.gate.check(u64::MAX);
+        }
+    }
     fn event(&mut self, who: Actor, event: Event) {
-        let _ = self.gate.dispatch(self.seq, who, event, self.now());
+        let now = self.now();
+        if now == u64::MAX {
+            self.interrupt_rehearsal();
+            return;
+        }
+        let _ = self.gate.dispatch(self.seq, who, event, now);
         if self.gate.state().closed() {
             self.receiver = None;
             self.result = None;
@@ -107,6 +128,10 @@ impl Preview {
         }
     }
     fn tick(&mut self) {
+        if self.clock.pulse().is_none() {
+            self.interrupt_rehearsal();
+            return;
+        }
         let _ = self.gate.check(self.now());
         if self.gate.state().closed() {
             self.receiver = None;
@@ -403,8 +428,8 @@ impl Preview {
                     ui.label(
                         Text::new(label(
                             en,
-                            "本机入口已到期。要继续，请重新开启并创建新邀请。",
-                            "Local preview expired. Open it again and create a new invitation.",
+                            "本机入口到期或计时中断。请重新开启并创建新邀请。",
+                            "Local preview expired or timing stopped. Reopen it and create a new invitation.",
                         ))
                         .color(GRAY),
                     );
@@ -651,6 +676,34 @@ mod tests {
                 assert!(app.window.as_ref().unwrap().running());
             }
         }
+    }
+
+    #[test]
+    fn interrupted_rehearsal_drops_results_and_requires_a_fresh_invitation() {
+        let mut app = Preview::default();
+        app.event(Actor::Host, Event::Invite);
+        app.result = Some(Ok(linkme_local::self_check().unwrap()));
+        let old = app.clock.clone();
+        old.close();
+        app.event(Actor::Viewer, Event::Join);
+        assert_eq!(app.gate.state(), State::Expired);
+        assert!(app.result.is_none() && app.receiver.is_none());
+        app.tick();
+        app.event(Actor::Host, Event::Invite);
+        assert!(app.gate.state().closed());
+        app.reset();
+        app.event(Actor::Host, Event::Invite);
+        assert_eq!(app.gate.state(), State::Invited);
+        assert!(old.pulse().is_none());
+    }
+    #[test]
+    fn an_interrupted_idle_view_needs_a_new_user_action() {
+        let mut app = Preview::default();
+        app.clock.close();
+        app.event(Actor::Host, Event::Invite);
+        assert_eq!(app.gate.state(), State::Idle);
+        app.event(Actor::Host, Event::Invite);
+        assert_eq!(app.gate.state(), State::Invited);
     }
 
     #[test]

@@ -2,13 +2,15 @@
 // deadlines: suspend, a reversed clock or a stale response must not renew access.
 const PORTAL_MS=45*60*1000;
 const SILENCE_MS=12600;
+const SKEW_MS=2000;
 const valid=n=>Number.isFinite(n)&&n>=0;
 const duration=n=>Number.isSafeInteger(n)&&n>0&&n<=PORTAL_MS;
 export const clock=()=>({mono:performance.now(),wall:Date.now()});
 function elapsed(now,then){
   if(!valid(now?.mono)||!valid(now?.wall)||!valid(then?.mono)||!valid(then?.wall)||
      now.mono<then.mono||now.wall<then.wall)return Infinity;
-  return Math.max(now.mono-then.mono,now.wall-then.wall);
+  const monotonic=now.mono-then.mono,wall=now.wall-then.wall;
+  return Math.abs(monotonic-wall)>=SKEW_MS?Infinity:Math.max(monotonic,wall);
 }
 export class PortalLease {
   constructor(ms,now=clock()){
@@ -16,10 +18,13 @@ export class PortalLease {
     this.origin={mono:0,wall:now.wall-now.mono};
     this.cutoff=duration(ms)?ms:0;
     this.last=now;
+    this.interrupted=false;
   }
   read(now=clock()){
-    const left=this.cutoff-elapsed(now,this.origin);
-    if(!(left>0)||!Number.isFinite(elapsed(now,this.last)))this.cutoff=0;
+    const age=elapsed(now,this.origin),step=elapsed(now,this.last);
+    if(this.cutoff&&(!Number.isFinite(age)||!Number.isFinite(step)))this.interrupted=true;
+    const left=this.cutoff-age;
+    if(this.interrupted||!(left>0))this.cutoff=0;
     this.last=now;
     return this.cutoff?left:0;
   }

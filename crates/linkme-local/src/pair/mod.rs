@@ -5,7 +5,7 @@ mod session;
 mod ticket;
 use super::BLOCK;
 use anyhow::{Context, Result};
-use linkme_session::{Actor, Event, State};
+use linkme_session::{continuity::Continuity, Actor, Event, State};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -57,6 +57,7 @@ enum Start {
     Viewer(Ticket),
 }
 pub struct Pair {
+    clock: Continuity,
     snapshot: watch::Receiver<View>,
     input: mpsc::Sender<Input>,
     stop: watch::Sender<bool>,
@@ -76,6 +77,8 @@ impl Pair {
         let (view, snapshot) = watch::channel(View::blank(actor));
         let (input, rx) = mpsc::channel(16);
         let (stop, mut quit) = watch::channel(false);
+        let clock = Continuity::default();
+        let worker_clock = clock.clone();
         std::thread::Builder::new()
             .name("linkme-local-pair".into())
             .spawn(move || {
@@ -83,11 +86,21 @@ impl Pair {
                     .enable_all()
                     .build()
                     .map_err(anyhow::Error::from)
-                    .and_then(|rt| rt.block_on(connect_and_run(start, &view, actor, rx, &mut quit)))
+                    .and_then(|rt| {
+                        rt.block_on(connect_and_run(
+                            start,
+                            &view,
+                            actor,
+                            rx,
+                            &mut quit,
+                            worker_clock,
+                        ))
+                    })
                     .unwrap_or(State::Disconnected);
                 view.send_modify(|v| v.close(outcome));
             })?;
         Ok(Self {
+            clock,
             snapshot,
             input,
             stop,
@@ -97,7 +110,9 @@ impl Pair {
         let mut v = self.snapshot.borrow().clone();
         if *self.stop.borrow() {
             v.close(State::Ended);
-        } else if self.snapshot.has_changed().is_err() && !v.state.closed() {
+        } else if !v.state.closed()
+            && (self.clock.elapsed().is_none() || self.snapshot.has_changed().is_err())
+        {
             v.close(State::Disconnected);
         }
         v
@@ -124,6 +139,7 @@ impl Pair {
     }
     pub fn revoke(&self) {
         self.stop.send_replace(true);
+        self.clock.close();
     }
 }
 impl Drop for Pair {
@@ -138,13 +154,14 @@ async fn connect_and_run(
     actor: Actor,
     rx: mpsc::Receiver<Input>,
     quit: &mut watch::Receiver<bool>,
+    clock: Continuity,
 ) -> Result<State> {
     let establish = async {
         let channel = match start {
             Start::Host => {
                 let (endpoint, ticket) = Ticket::issue()?;
                 let ttl = Duration::from_millis(State::Invited.duration_ms());
-                let issued = Instant::now();
+                let issued = clock.pulse().context("local consent interrupted")?;
                 view.send_modify(|v| {
                     v.state = State::Invited;
                     v.invitation = Some(ticket.export());
@@ -157,12 +174,14 @@ async fn connect_and_run(
                     tokio::select! {
                         biased;
                         _=tick.tick()=>{
-                            let left=ttl.saturating_sub(issued.elapsed());
+                            let Some(now)=clock.pulse() else{return Ok(None);};
+                            let left=ttl.saturating_sub(now.saturating_sub(issued));
                             if left.is_zero(){return Ok::<Option<Channel>,anyhow::Error>(None);}
                             view.send_modify(|v|v.remaining=left);
                         }
                         channel=&mut accept=>{
-                            if issued.elapsed()>=ttl{return Ok(None);}
+                            let Some(now)=clock.elapsed() else{return Ok(None);};
+                            if now.saturating_sub(issued)>=ttl{return Ok(None);}
                             break channel?;
                         }
                     }
@@ -184,7 +203,7 @@ async fn connect_and_run(
         connection,
         digits,
     } = link;
-    let mut live = session::Live::new(actor, view, &digits)?;
+    let mut live = session::Live::new(actor, view, &digits, clock)?;
     let outcome = tokio::select! {
         biased;
         _=quit.changed()=>{
@@ -289,6 +308,43 @@ pub fn check_pair() -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_active_worker_cannot_keep_or_reopen_a_picture() {
+        let host = Pair::host().unwrap();
+        let invitation = until(&host, |v| v.invitation.is_some())
+            .unwrap()
+            .invitation
+            .unwrap();
+        let viewer = Pair::viewer(&invitation).unwrap();
+        until(&host, |v| v.state == State::Requested).unwrap();
+        assert!(host.send(Event::Accept));
+        until(&viewer, |v| v.state == State::CheckBoth).unwrap();
+        assert!(viewer.send(Event::VerifyViewer));
+        until(&host, |v| v.state == State::ViewerReady).unwrap();
+        assert!(host.send(Event::VerifyHost));
+        until(&host, |v| v.state == State::Connected).unwrap();
+        assert!(host.send(Event::Start));
+        until(&viewer, |v| v.picture.is_some()).unwrap();
+        assert!(viewer.mark(11, 13));
+        until(&host, |v| v.mark.is_some()).unwrap();
+        // The watch is shared, but a UI read cannot rearm a stopped worker.
+        host.clock.clone().close();
+        let stopped = host.view();
+        assert!(stopped.state.closed() && stopped.picture.is_none() && stopped.mark.is_none());
+        assert!(!host.send(Event::Start));
+        let remote = until(&viewer, |v| v.state.closed()).unwrap();
+        assert!(remote.mark.is_none() && remote.picture.is_none() && !viewer.mark(12, 13));
+        assert!(host.clock.pulse().is_none());
+    }
+    #[test]
+    fn interrupted_invitation_is_no_longer_visible() {
+        let host = Pair::host().unwrap();
+        until(&host, |v| v.invitation.is_some()).unwrap();
+        host.clock.close();
+        let view = host.view();
+        assert!(view.state.closed() && view.invitation.is_none() && view.digits.is_none());
+        assert!(!host.send(Event::Accept));
+    }
     #[test]
     fn two_endpoints_authenticate_pause_mark_resume_and_revoke() {
         assert!(check_pair().unwrap() >= 5);

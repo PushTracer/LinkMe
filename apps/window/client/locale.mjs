@@ -38,6 +38,8 @@ const copy={
   selectCode:['选中邀请码','Select code'],
   selectedCode:['邀请码已选中。请使用系统复制功能。','Code selected. Use the system copy command.'],
   localUnavailable:['入口不可用','Unavailable'],
+  pageStopped:['页面已停止','Page stopped'],
+  clockChanged:['计时异常，本页面已停止。请从桌面端重新打开窗口并创建新邀请。','The timer changed unexpectedly. This page has stopped. Reopen it from the desktop app and create a new invitation.'],
   localLost:['联系不上本机入口，已停止共享。请回到桌面端检查入口，再从那里打开新窗口。','Local preview unavailable. Sharing stopped. Check the desktop app and open a new window from there.'],
   localClosed:['入口已关闭','Closed'],
   portalLeft:['本机入口剩余','Local preview closes in'],

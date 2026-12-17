@@ -301,3 +301,53 @@ fn ordinary_invites_do_not_advertise_extra_grant_time() {
     assert_eq!(v["portalLimited"], false);
     assert!(v["remaining"].as_u64().unwrap() < PORTAL_MS - 8);
 }
+
+#[test]
+fn interrupted_clock_refuses_an_unconsumed_invite_and_new_requests() {
+    let server = Server::new("localhost".into());
+    let mut h = HeaderMap::new();
+    h.insert(header::HOST, HeaderValue::from_static("localhost"));
+    h.insert(header::ORIGIN, HeaderValue::from_static("http://localhost"));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let old = server.action("create", &h, br#"{"name":"Host"}"#).unwrap();
+    let join = serde_json::to_vec(&json!({"name":"Viewer", "code":old["code"]})).unwrap();
+    server.clock.clone().close();
+    assert_eq!(server.now(), PORTAL_MS);
+    for (action, body) in [
+        ("join", join.as_slice()),
+        ("create", br#"{"name":"Another"}"#),
+    ] {
+        assert!(matches!(
+            server.action(action, &h, body),
+            Err(Error(410, "portalExpired"))
+        ));
+    }
+    assert!(server.clock.pulse().is_none());
+}
+
+#[test]
+fn interrupted_portal_stops_its_own_listener_without_waiting_for_drop() {
+    use std::net::{SocketAddr, TcpStream};
+    let portal = LocalWindow::open().unwrap();
+    let addr: SocketAddr = portal
+        .url()
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .parse()
+        .unwrap();
+    assert!(addr.ip().is_loopback());
+    drop(TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap());
+    portal.clock.clone().close();
+    assert!(!portal.running());
+    assert_eq!(portal.remaining_ms(), 0);
+    let start = Instant::now();
+    while !portal.worker.as_ref().unwrap().is_finished() {
+        assert!(start.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let result = TcpStream::connect_timeout(&addr, Duration::from_secs(6));
+    assert!(matches!(result, Err(e) if e.kind()==std::io::ErrorKind::ConnectionRefused));
+}

@@ -3,6 +3,8 @@
 //! state is not an identity proof, and never serialized as a credential.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(not(target_os = "android"))]
+pub mod continuity;
 pub mod diagnostics;
 #[cfg(any(test, target_os = "android", feature = "jni-check"))]
 mod mobile;

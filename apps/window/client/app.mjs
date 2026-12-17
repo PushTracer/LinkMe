@@ -69,7 +69,7 @@ language();
 function portalStatus(grant){
   const left=portal.read();
   put('portalTime',time(left));show('portalLine',!session&&left>0);
-  const key=portalError?'localLost':clockHint(left,grant,session?.view?.state==='active');
+  const key=portal.interrupted?'clockChanged':portalError?'localLost':clockHint(left,grant,session?.view?.state==='active');
   put('deadline',key?t(key):'');show('deadline',!!key);
   if(!left){
     for(const id of ['code','name']){
@@ -77,7 +77,7 @@ function portalStatus(grant){
     }
     $('create').disabled=$('join').disabled=true;
     show('supportPanel',false);show('supportNote',false);
-    const badge=portalError?'localUnavailable':'localClosed';
+    const badge=portal.interrupted?'pageStopped':portalError?'localUnavailable':'localClosed';
     $('localBadge').dataset.t=badge;put('localBadge',t(badge));
     if(noticeKey)notify();
   }

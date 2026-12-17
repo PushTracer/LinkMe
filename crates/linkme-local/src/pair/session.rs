@@ -3,7 +3,7 @@
 use super::{Actor, Event, Input, State, View, BLOCK};
 use crate::synthetic;
 use anyhow::{bail, ensure, Result};
-use linkme_session::{Capability, Session};
+use linkme_session::{continuity::Continuity, Capability, Session};
 use quinn::{RecvStream, SendStream};
 use std::{
     sync::Arc,
@@ -32,7 +32,7 @@ const ACTIONS: [Event; 8] = [
 pub(super) struct Live<'a> {
     actor: Actor,
     gate: Session,
-    since: Instant,
+    clock: Continuity,
     view: &'a watch::Sender<View>,
     code: &'a str,
     mark_at: Option<Instant>,
@@ -40,16 +40,25 @@ pub(super) struct Live<'a> {
     epoch: u64,
 }
 impl<'a> Live<'a> {
-    pub(super) fn new(actor: Actor, view: &'a watch::Sender<View>, code: &'a str) -> Result<Self> {
+    pub(super) fn new(
+        actor: Actor,
+        view: &'a watch::Sender<View>,
+        code: &'a str,
+        clock: Continuity,
+    ) -> Result<Self> {
+        let Some(elapsed) = clock.pulse() else {
+            bail!("consent clock closed");
+        };
+        let now = u64::try_from(elapsed.as_millis())?;
         let mut gate = Session::new(1);
-        gate.dispatch(1, Actor::Host, Event::Invite, 0)
+        gate.dispatch(1, Actor::Host, Event::Invite, now)
             .map_err(|_| anyhow::anyhow!("setup failed"))?;
-        gate.dispatch(1, Actor::Viewer, Event::Join, 0)
+        gate.dispatch(1, Actor::Viewer, Event::Join, now)
             .map_err(|_| anyhow::anyhow!("join failed"))?;
         let live = Self {
             actor,
             gate,
-            since: Instant::now(),
+            clock,
             view,
             code,
             mark_at: None,
@@ -60,7 +69,12 @@ impl<'a> Live<'a> {
         Ok(live)
     }
     fn now(&self) -> u64 {
-        self.since.elapsed().as_millis() as u64
+        // A live connection always has a finite grant. Exhaust it on any
+        // discontinuity before evaluating a queued action or a received frame.
+        self.clock
+            .elapsed()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .unwrap_or(u64::MAX)
     }
     fn publish(&self) {
         let state = self.gate.state();
@@ -197,6 +211,9 @@ impl<'a> Live<'a> {
         let mut rate_start = last_received;
         let mut count = 0u32;
         loop {
+            if self.clock.pulse().is_none() {
+                return Ok(State::Disconnected);
+            }
             if self.gate.state().closed() || self.gate.check(self.now()).is_err() {
                 return Ok(self.gate.state());
             }
@@ -237,7 +254,7 @@ mod tests {
     #[test]
     fn late_marks_do_not_cross_pause_or_restart() {
         let (tx, rx) = watch::channel(View::blank(Actor::Host));
-        let mut live = Live::new(Actor::Host, &tx, "fixture").unwrap();
+        let mut live = Live::new(Actor::Host, &tx, "fixture", Continuity::default()).unwrap();
         for (a, e) in [
             (Actor::Host, Event::Accept),
             (Actor::Viewer, Event::VerifyViewer),

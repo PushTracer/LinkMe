@@ -60,3 +60,28 @@ test('the warning distinguishes the local launcher from ordinary grant expiry',(
   assert.equal(clockHint(220000,{limited:false,left:40000},false),'');
   assert.equal(clockHint(220000,null,false),'');
 });
+
+test('a small suspend or wall-clock step invalidates the page before the silence timeout',()=>{
+  for(const jump of [at(250,2250),at(2250,250),at(1500,1400),at(1500,NaN)]){
+    const portal=new PortalLease(80000,at(0));
+    const lease=new SessionLease(portal);
+    assert.ok(lease.receive(response(60000,79900),at(100),at(110)));
+    if(jump.mono===1500&&Number.isFinite(jump.wall))assert.ok(lease.read(at(1450)).left>0);
+    assert.equal(lease.read(jump).left,0);
+    assert.equal(portal.interrupted,true);
+    assert.equal(portal.read(at(2600)),0);
+    assert.equal(portal.interrupted,true);
+    assert.equal(lease.receive(response(50000,69000),at(2700),at(2701)),false);
+  }
+});
+test('sub-threshold drift consumes the larger interval; ordinary expiry tells the truth',()=>{
+  for(const next of [at(2001,2),at(2,2001)]){
+    const portal=new PortalLease(5000,at(0));
+    assert.equal(portal.read(next),2999);
+    assert.equal(portal.interrupted,false);
+    assert.equal(portal.read(at(5100)),0);
+    assert.equal(portal.interrupted,false);
+    assert.equal(portal.read(at(5101,9800)),0);
+    assert.equal(portal.interrupted,false);
+  }
+});

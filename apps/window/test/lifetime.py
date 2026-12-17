@@ -117,6 +117,72 @@ def check_shutdown():
     print("MANUAL_EXIT_LISTENER_CLOSED", flush=True)
 
 
+def check_clock_step():
+    """Inject a drift in one disposable test page, never in the OS or server."""
+    if not __debug__:
+        raise RuntimeError("Leave verification assertions on.")
+    with local_server() as (url, _), sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, channel=os.getenv("BROWSER_CHANNEL"),
+                                    executable_path=os.getenv("CHROMIUM_BIN") or None)
+        errors = []
+        try:
+            for stage, offset in (("draft", 2500), ("sharing", -2500), ("viewer", 2500)):
+                pages = [browser.new_context(locale="zh-CN", viewport={"width": width, "height": 840})
+                         .new_page() for width in (1280, 360)]
+                host, viewer = pages
+                for page in pages:
+                    page.on("pageerror", lambda _: errors.append("page error"))
+                    page.on("request", lambda r: errors.append("external") if not r.url.startswith(url + "/") else None)
+                    page.goto(url)
+                pair(host, viewer)
+                host.locator("#demo").click()
+                expect(host.locator("#publish")).to_be_enabled(timeout=9000)
+                expect(host.locator("#screen")).to_be_visible()
+                track = host.locator("#screen").evaluate_handle("v => v.srcObject.getVideoTracks()[0]")
+                assert track.evaluate("t => t.readyState") == "live"
+                if stage != "draft":
+                    host.locator("#publish").click()
+                    frame_ready(viewer)
+                    viewer.locator("#chat").fill("Temporary text")
+                    viewer.locator("#send").click()
+                    expect(host.locator("#messages")).to_contain_text("Temporary text")
+                else:
+                    absent(viewer)
+                affected = viewer if stage == "viewer" else host
+                undo = affected.evaluate_handle("""delta => {
+                  const original=Date.now;
+                  Date.now=()=>original()+delta;
+                  return ()=>{Date.now=original;};
+                }""", offset)
+                expect(affected.locator("#deadline")).to_contain_text("计时异常", timeout=6000)
+                undo.evaluate("restore => restore()")
+                undo.dispose()
+                for page in pages:
+                    expect(page.locator("#landing")).to_be_visible(timeout=12000)
+                    absent(page)
+                    for field in ("#messages", "#digits", "#metrics", "#ttl", "#liveTime"):
+                        assert not page.locator(field).text_content()
+                    for field in ("#chat", "#code"):
+                        assert not page.locator(field).input_value()
+                    for action in ("#confirm", "#publish", "#live", "#marks", "#qualityPanel"):
+                        expect(page.locator(action)).not_to_be_visible()
+                assert track.evaluate("t => t.readyState") == "ended"
+                track.dispose()
+                for field in ("#create", "#join", "#name", "#code"):
+                    expect(affected.locator(field)).to_be_disabled()
+                affected.locator("#lang").click()
+                expect(affected.locator("#deadline")).to_contain_text("timer changed")
+                expect(affected.locator("#localBadge")).to_have_text("Page stopped")
+                expect(affected.locator("#create")).to_be_disabled()
+                no_overflow(affected)
+                for page in pages:
+                    page.context.close()
+                assert not errors, errors
+                print("PAGE_CLOCK_STEP_CLEARS_BOTH", stage, flush=True)
+        finally:
+            browser.close()
+
+
 def run(wall_clock):
     if not __debug__:
         raise RuntimeError("Leave test assertions on.")
@@ -170,8 +236,11 @@ if __name__ == "__main__":
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--wall-clock", action="store_true")
     cases.add_argument("--manual-close", action="store_true")
+    cases.add_argument("--clock-step", action="store_true", help="interrupt a disposable page clock")
     options = parser.parse_args()
-    if options.manual_close:
+    if options.clock_step:
+        check_clock_step()
+    elif options.manual_close:
         check_shutdown()
     else:
         run(options.wall_clock)

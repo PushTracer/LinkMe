@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "linkme-attended"
-version = "2.0.0-alpha.10"
+version = "2.0.0-alpha.11"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -1443,7 +1443,7 @@ version = "2.0.0-alpha.2"
 
 [[package]]
 name = "linkme-window"
-version = "2.0.0-alpha.10"
+version = "2.0.0-alpha.11"
 dependencies = [
  "axum",
  "data-encoding",
