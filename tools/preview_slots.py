@@ -181,9 +181,30 @@ class Slots:
     def stage(self, candidate, version, expected, source):
         revision(version)
         size = inspect_file(candidate, expected, self.target)
+        return self._place(size, version, expected, source,
+                           lambda stream: inspect_file(candidate, expected, self.target, stream))
+
+    def stage_checked_bytes(self, data, version, expected, source, replacing):
+        """Stage exactly the reviewed bytes, not a path extracted from an archive.
+
+        replacing is either 'first' or the trusted digest of the current file.
+        The comparison happens under the same lock as the selection change.
+        """
+        require(isinstance(data, bytes) and 0 < len(data) <= LIMIT, "Invalid preview size.")
+        require(binary_kind(data[:65536]) == self.target, "Wrong platform.")
+        require(valid_hash(expected) and hmac.compare_digest(hashlib.sha256(data).hexdigest(), expected),
+                "Invalid candidate digest.")
+        require(replacing == "first" or valid_hash(replacing), "Specify first use or the prior digest.")
+        return self._place(len(data), version, expected, source, lambda stream: stream.write(data), replacing)
+
+    def _place(self, size, version, expected, source, write_candidate, replacing=None):
         slot = checked_slot({"version": version, "sha256": expected, "source": source, "size": size})
         with self.locked():
             current, _ = self.load()
+            if replacing is not None:
+                require((current is None and replacing == "first") or
+                        (current is not None and hmac.compare_digest(replacing, current["sha256"])),
+                        "Current selection changed. Verify it again.")
             if current:
                 self.verify(current, current["sha256"])
                 require(revision(version) > revision(current["version"]), "Refusing a downgrade or replay.")
@@ -195,7 +216,7 @@ class Slots:
                     temp = Path(stream.name)
                 try:
                     with temp.open("wb") as stream:
-                        inspect_file(candidate, expected, self.target, stream)
+                        require(write_candidate(stream) == size, "Incomplete preview write.")
                         if os.name == "posix":
                             os.fchmod(stream.fileno(), 0o700)
                         stream.flush()

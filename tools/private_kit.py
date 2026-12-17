@@ -9,8 +9,9 @@ import re
 import stat
 import sys
 import zipfile
+import zlib
 
-from preview_slots import LIMIT, NAMES, Refused, binary_kind, regular, require, revision, unique, valid_hash
+from preview_slots import LIMIT, NAMES, Refused, Slots, binary_kind, regular, require, revision, unique, valid_hash
 
 
 def checksum(data):
@@ -76,7 +77,8 @@ def encode(data, record, notice):
     return output.getvalue()
 
 
-def verify(blob, expected):
+def checked_parts(blob, expected):
+    require(isinstance(blob, bytes) and 0 < len(blob) <= LIMIT + 1048576, "Invalid archive size.")
     require(valid_hash(expected) and hmac.compare_digest(checksum(blob), expected),
             "The archive does not match the trusted digest.")
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
@@ -97,23 +99,55 @@ def verify(blob, expected):
                 "Manifest and application do not agree.")
         require(z.read("README.txt") == INFO, "Missing or changed QA instructions.")
         private_paths(z.read("NOTICE.md"))
-        return canonical
+        return canonical, data
+
+
+def verify(blob, expected):
+    return checked_parts(blob, expected)[0]
+
+
+def stage_kit(blob, expected, root, target, version, source, binary_hash, replacing):
+    """Verify independent release facts before writing only the selected binary."""
+    record, data = checked_parts(blob, expected)
+    require(record["target"] == target and record["version"] == version and record["source"] == source,
+            "Archive does not match the expected platform, version and source.")
+    require(valid_hash(binary_hash) and hmac.compare_digest(record["sha256"], binary_hash),
+            "Archive does not contain the expected binary.")
+    return Slots(root, target).stage_checked_bytes(data, version, binary_hash, source, replacing)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["pack", "verify"])
+    parser.add_argument("action", choices=["pack", "verify", "stage"])
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--sha256", required=True, help="trusted digest of the input file")
     parser.add_argument("--source", help="full revision of a reviewed build")
     parser.add_argument("--target", choices=sorted(NAMES))
     parser.add_argument("--version")
     parser.add_argument("--output", type=Path, help="fresh ZIP file in an owner-only directory")
+    parser.add_argument("--root", type=Path, help="owner-only local preview directory")
+    parser.add_argument("--binary-sha256", help="independently trusted application digest")
+    previous = parser.add_mutually_exclusive_group()
+    previous.add_argument("--first", action="store_true", help="require no selected preview")
+    previous.add_argument("--old-sha256", help="trusted digest of the currently selected application")
     options = parser.parse_args()
     try:
+        if options.action == "stage":
+            require(options.root and not options.output and options.target and options.version
+                    and options.source and options.binary_sha256 and (options.first or valid_hash(options.old_sha256)),
+                    "Stage requires root, target, version, source, binary digest and --first or --old-sha256.")
+        else:
+            require(not (options.root or options.binary_sha256 or options.first or options.old_sha256),
+                    "Selection arguments are only valid with stage.")
         source = regular(options.input, LIMIT + 1048576)
-        data = source.read_bytes()
-        if options.action == "verify":
+        with source.open("rb") as stream:
+            data = stream.read(LIMIT + 1048577)
+        require(0 < len(data) <= LIMIT + 1048576, "Invalid input size.")
+        if options.action == "stage":
+            path = stage_kit(data, options.sha256, options.root, options.target, options.version,
+                             options.source, options.binary_sha256, "first" if options.first else options.old_sha256)
+            print(path)
+        elif options.action == "verify":
             record = verify(data, options.sha256)
             print("KIT_VERIFIED", record["target"], record["version"], record["source"], record["sha256"])
         else:
@@ -129,7 +163,7 @@ def main():
                 output.write(packed)
             verify(regular(options.output, LIMIT + 1048576).read_bytes(), digest)
             print("KIT_WRITTEN", digest)
-    except (Refused, OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile) as e:
+    except (Refused, OSError, RuntimeError, TypeError, ValueError, EOFError, zipfile.BadZipFile, zlib.error) as e:
         print("KIT_REFUSED:", e, file=sys.stderr)
         return 2
     return 0

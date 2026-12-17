@@ -26,10 +26,35 @@ Windows x64 对应 `--target windows-x64`。构建者须独立确认版本、源
 
 归档限制为一个与平台匹配的程序、规范化的 `manifest.json`、测试说明及来源说明，不复制构建目录。工具拒绝已知用户目录样式、当前源码根路径、宽字符用户路径、异常文件类型、重复或多余条目、散列与元数据不一致。路径检查只是额外防线，不能证明二进制完全不含敏感信息，也不能代替代码签名或可重复构建。
 
-## 3. 复现拒绝测试
+## 3. 选择测试版本，无需手动解压
+
+先按 [离线升级与回退](upgrades.md) 准备一个由当前用户独占的本地空目录。停止现有会话并关闭旧程序。以下变量须来自独立可信的构建与交付记录，不能由收到的压缩包或其中的文件自行提供。归档和解压后程序的两个摘要不可互换。
+
+```sh
+# 第一次选择，必须明确指定 --first；已有选中版本时拒绝
+python3 tools/private_kit.py stage --input "$OLD_KIT" --sha256 "$OLD_ARCHIVE_SHA" \
+  --root "$STORE" --target linux-x64 --version 2.0.0-alpha.7 --source "$OLD_COMMIT" \
+  --binary-sha256 "$OLD_BINARY_SHA" --first
+
+# 新版除了提供自己独立的两个摘要，还要核对当前选中程序的摘要
+python3 tools/private_kit.py stage --input "$NEW_KIT" --sha256 "$NEW_ARCHIVE_SHA" \
+  --root "$STORE" --target linux-x64 --version 2.0.0-alpha.8 --source "$NEW_COMMIT" \
+  --binary-sha256 "$NEW_BINARY_SHA" --old-sha256 "$OLD_BINARY_SHA"
+
+# 独立检查当前文件；需要回退时再单独执行最后一行
+python3 tools/preview_slots.py current --root "$STORE" --target linux-x64 --sha256 "$NEW_BINARY_SHA"
+python3 tools/preview_slots.py rollback --root "$STORE" --target linux-x64 --sha256 "$OLD_BINARY_SHA"
+```
+
+Windows 使用 `python`、PowerShell 变量和 `windows-x64`，不要混用不同平台的目录。每次检查实际退出码；只在成功时查看返回的本地路径，不要把输出自动传给命令行执行。
+
+`stage` 校验整份归档后，仍核对预先指定的目标、版本、完整提交和程序摘要。它只将已核对的程序字节写到按摘要命名的位置，不将 ZIP 内的路径交给文件系统，不调用通用解压器。核对原选择和原程序后才允许切换；二者在同一把写锁内完成。失败后按 [中断与恢复](upgrades.md#中断与恢复) 复核当前选择。请另行保留原始包内的说明与来源信息。这些操作仍然不能证明软件签名、设备安全或断电后的恢复能力。
+
+## 4. 复现拒绝测试
 
 ```sh
 python3 tools/test_private_kit.py
+python3 tools/test_kit_selection.py
 ```
 
-只使用不执行的合成字节，覆盖目标、路径、版本来源、额外附件、篡改及外部摘要校验。便携版手动切换见 [离线升级与回退](upgrades.md)。
+只使用不执行的合成字节，覆盖目标、路径、版本来源、额外附件、篡改、独立摘要校验、旧选择不一致、并发写入、中断和恢复。便携版手动切换见 [离线升级与回退](upgrades.md)。
