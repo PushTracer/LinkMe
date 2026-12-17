@@ -5,6 +5,7 @@ not signature validation or a production updater. Use an owner-only directory.
 """
 import argparse
 import contextlib
+import errno
 import hashlib
 import hmac
 import json
@@ -112,6 +113,89 @@ def fsync_directory(folder):
         os.close(fd)
 
 
+@contextlib.contextmanager
+def writer_lease(root):
+    """Serialize cooperating writers and recognize only our own intact marker.
+
+    The permanent file is never unlinked as a way to break contention. Closing
+    the handle releases the kernel lock, including on a process exit. A fresh
+    random identity binds a leftover compatibility marker to this directory.
+    """
+    lock = path_at(root / ".preview-writer-v2")
+    try:
+        fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as init:
+            init.write(os.urandom(16))
+            init.flush()
+            os.fsync(init.fileno())
+        fsync_directory(root)
+
+    with regular(lock, 16).open("r+b", buffering=0) as handle:
+        info = os.fstat(handle.fileno())
+        require(info.st_size == 16 and info.st_nlink == 1 and stat.S_ISREG(info.st_mode),
+                "Invalid portable writer identity.")
+        if os.name == "posix":
+            require(info.st_uid == os.getuid() and info.st_mode & 0o022 == 0,
+                    "Use an owner-controlled lock.")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            elif os.name == "posix":
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                raise Refused("Writer locking is not supported here.")
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise FileExistsError("Another preview writer is active.") from None
+            raise
+        try:
+            require(os.path.samestat(info, regular(lock, 16).stat()), "Writer identity changed.")
+            # Byte zero is reserved for the Windows file lock. Do not depend
+            # on being able to read a locked byte, even via our own handle.
+            handle.seek(1)
+            ident = handle.read(16)
+            require(len(ident) == 15, "Incomplete writer identity.")
+            yield b"LinkMe portable selection v2\n" + ident
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def exclusive_selection(root):
+    with writer_lease(root) as signature:
+        # Keep older tools from entering while a new writer owns the store.
+        guard = path_at(root / ".switch-in-progress")
+        try:
+            fd = os.open(str(guard), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            # A known marker with the kernel lease available means an earlier
+            # process ended without running its cleanup. Never infer from age.
+            require(regular(guard, len(signature)).read_bytes() == signature,
+                    "Legacy, partial or unknown switch marker. Use a new store.")
+        else:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(signature)
+                handle.flush()
+                os.fsync(handle.fileno())
+        owner = regular(guard, len(signature)).stat()
+        require(guard.read_bytes() == signature, "Bad switch marker.")
+        try:
+            yield
+        finally:
+            require(os.path.samestat(owner, regular(guard, len(signature)).stat())
+                    and guard.read_bytes() == signature, "Switch marker changed; not removing it.")
+            guard.unlink()
+
+
 class Slots:
     def __init__(self, root, target):
         require(target in NAMES, "Unsupported platform.")
@@ -141,15 +225,8 @@ class Slots:
         if os.name == "posix":
             require(self.root.stat().st_uid == os.getuid() and self.root.stat().st_mode & 0o022 == 0,
                     "Use an owner-controlled directory.")
-        guard = self.root / ".switch-in-progress"
-        with guard.open("x", encoding="ascii") as handle:
-            try:
-                handle.write("Preview switch in progress\n")
-                handle.flush()
-                yield
-            finally:
-                handle.close()
-                guard.unlink()
+        with exclusive_selection(self.root):
+            yield
 
     def location(self, slot):
         return path_at(self.root / checked_slot(slot)["sha256"] / NAMES[self.target])

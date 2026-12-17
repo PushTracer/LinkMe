@@ -23,6 +23,7 @@ def main():
         subprocess.run(list(args), cwd=ROOT, env=env, check=True)
 
     run(sys.executable, "tools/test_preview_slots.py")
+    run(sys.executable, "tools/test_preview_recovery.py")
     run(sys.executable, "tools/test_android_package.py")
     run(sys.executable, "tools/test_private_kit.py")
     run(sys.executable, "tools/test_kit_selection.py")
